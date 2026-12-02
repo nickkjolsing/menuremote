@@ -164,7 +164,15 @@ struct PlayerView: View {
             switch model.volumeControlMode {
             case .slider:
                 HStack(spacing: 10) {
-                    Image(systemName: "speaker.fill")
+                    Button { model.changeVolume(up: false) } label: {
+                        Image(systemName: "speaker.fill")
+                            .frame(width: 18, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!connected || !model.volumeDownAvailable)
+                    .help("Volume Down")
+                    .accessibilityLabel("Volume Down")
                     ScrubBar(
                         value: (model.volume ?? 0) / 100,
                         enabled: connected,
@@ -172,7 +180,15 @@ struct PlayerView: View {
                         onCommit: { model.setVolume($0 * 100, final: true) }
                     )
                     .accessibilityLabel("Volume")
-                    Image(systemName: "speaker.wave.3.fill")
+                    Button { model.changeVolume(up: true) } label: {
+                        Image(systemName: "speaker.wave.3.fill")
+                            .frame(width: 18, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!connected || !model.volumeUpAvailable)
+                    .help("Volume Up")
+                    .accessibilityLabel("Volume Up")
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -318,10 +334,10 @@ struct Artwork: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(.quaternary)
+            .fill(.quaternary.opacity(image == nil ? 1 : 0))
             .overlay {
                 if let image {
-                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
                 } else {
                     Image(systemName: "tv").font(.title2).foregroundStyle(.tertiary)
                 }

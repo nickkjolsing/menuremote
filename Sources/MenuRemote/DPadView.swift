@@ -6,16 +6,26 @@ struct DPadView: View {
 
     var body: some View {
         HStack(spacing: 22) {
-            pad
-            VStack(spacing: 12) {
-                PillButton(systemName: "chevron.backward", label: "Back") { model.press("menu") }
-                PillButton(systemName: "tv", label: "TV") { model.press("home") }
-                PillButton(systemName: "playpause.fill", label: "Play/Pause") { model.playPause() }
+            VStack(spacing: 0) {
+                RailButton(systemName: "chevron.backward", label: "Back") { model.press("menu") }
+                railDivider
+                RailButton(systemName: "tv", label: "TV") { model.press("home") }
+                railDivider
+                RailButton(systemName: "playpause.fill", label: "Play/Pause") { model.playPause() }
             }
+            .background(Capsule().fill(.primary.opacity(0.055)))
+            .overlay(Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+            pad
         }
         .disabled(!model.isConnected)
         .opacity(model.isConnected ? 1 : 0.4)
         .padding(.vertical, 4)
+    }
+
+    private var railDivider: some View {
+        Rectangle().fill(.primary.opacity(0.09)).frame(width: 22, height: 0.5)
     }
 
     private var pad: some View {
@@ -23,15 +33,15 @@ struct DPadView: View {
             Circle().fill(.primary.opacity(0.045))
             Circle().strokeBorder(.primary.opacity(0.12), lineWidth: 0.7)
             VStack {
-                arrow("chevron.up", key: "up")
+                direction("up")
                 Spacer()
-                arrow("chevron.down", key: "down")
+                direction("down")
             }
             .padding(2)
             HStack {
-                arrow("chevron.left", key: "left")
+                direction("left")
                 Spacer()
-                arrow("chevron.right", key: "right")
+                direction("right")
             }
             .padding(2)
             Button { model.press("select") } label: {
@@ -48,15 +58,15 @@ struct DPadView: View {
         .frame(width: 144, height: 144)
     }
 
-    private func arrow(_ symbol: String, key: String) -> some View {
+    private func direction(_ key: String) -> some View {
         Button { model.press(key) } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.primary.opacity(0.65))
+            Circle().fill(.primary.opacity(0.65))
+                .frame(width: 4, height: 4)
                 .frame(width: 36, height: 36)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
+        .accessibilityLabel(key.capitalized)
         .help("\(key.capitalized) (arrow key)")
     }
 }
@@ -131,7 +141,7 @@ struct SelectButtonStyle: PrimitiveButtonStyle {
     }
 }
 
-private struct PillButton: View {
+private struct RailButton: View {
     var systemName: String
     var label: String
     var action: () -> Void
@@ -141,12 +151,11 @@ private struct PillButton: View {
             Image(systemName: systemName)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(.primary.opacity(0.85))
-                .frame(width: 44, height: 36)
-                .background(Capsule().fill(.primary.opacity(0.065)))
-                .overlay(Capsule().strokeBorder(.primary.opacity(0.055), lineWidth: 0.5))
-                .contentShape(Capsule())
+                .frame(width: 44, height: 46)
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
+        .accessibilityLabel(label)
         .help(label)
     }
 }

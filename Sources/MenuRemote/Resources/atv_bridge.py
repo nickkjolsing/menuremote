@@ -155,7 +155,10 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
         self.pair_queue = []
         self.pair_conf = None
         self.pair_step = 0
-        self.artwork_id = None
+        self.artwork_key = None
+        self.artwork_revision = 0
+        self.artwork_loaded = False
+        self.artwork_fetching = None
         self.reconnect_task = None
         self.poll_task = None
         self.closing = False
@@ -163,6 +166,10 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
         self.connection_attempt = asyncio.Lock()
         self.text_commands = asyncio.Lock()
         self.remote_commands = asyncio.Lock()
+        self.volume_commands = asyncio.Lock()
+        self.volume_request = 0
+        self.volume_revision = 0
+        self.volume_slider_failed = False
         self.discovery_lock = asyncio.Lock()
         self.initial_discovery = True
 
@@ -382,13 +389,14 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
                 "This device does not provide remote controls supported by MenuRemote."
             )
         self.atv = atv
+        self.reset_volume_controls()
         self.atv.listener = self
         self.atv.push_updater.listener = self
         self.atv.power.listener = self
         self.atv.audio.listener = self
         self.atv.keyboard.listener = self
+        self.reset_artwork()
         self.atv.push_updater.start()
-        self.artwork_id = None
         emit("connected", device=device_dict(conf))
         self.powerstate_update(None, self.atv.power.power_state)
         self.emit_volume()
@@ -404,6 +412,8 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
             LOG.info("connected to %s", conf.name)
 
     async def disconnect(self):
+        self.reset_artwork()
+        self.reset_volume_controls()
         if self.poll_task:
             self.poll_task.cancel()
             self.poll_task = None
@@ -497,27 +507,68 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
         )
         await self.publish_artwork(playing)
 
+    def reset_artwork(self):
+        self.artwork_key = None
+        self.artwork_revision += 1
+        self.artwork_loaded = False
+        emit("artwork", data=None)
+
     async def publish_artwork(self, playing):
         atv = self.atv
+        if atv is None:
+            return
         try:
             artwork_id = atv.metadata.artwork_id
         except Exception:
             artwork_id = None
-        if playing.device_state == DeviceState.Idle:
-            artwork_id = None
-        if artwork_id == self.artwork_id:
+        try:
+            app = atv.metadata.app
+            app_id = app.identifier if app else None
+        except Exception:
+            app_id = None
+        # Some apps reuse an artwork ID between videos or do not supply one.
+        # Playback position/state must not invalidate a successfully loaded image.
+        key = (app_id, playing.content_identifier, playing.hash,
+               playing.title, playing.artist, playing.album,
+               playing.series_name, playing.season_number, playing.episode_number,
+               artwork_id)
+        if playing.device_state in (DeviceState.Idle, DeviceState.Stopped):
+            key = None
+        if key != self.artwork_key:
+            self.reset_artwork()
+            self.artwork_key = key
+        revision = self.artwork_revision
+        if key is None or self.artwork_loaded or self.artwork_fetching == revision:
             return
-        self.artwork_id = artwork_id
-        art = None
-        if artwork_id is not None:
-            try:
+        self.artwork_fetching = revision
+        try:
+            # pyatv 0.18's MRP cache also uses only artwork_id and caches empty
+            # responses. Evict on item changes/retries so it can fetch fresh data.
+            mrp = atv.metadata.get(Protocol.MRP)
+            if mrp is not None:
+                mrp.artwork_cache.data.pop(artwork_id, None)
+        except Exception:
+            LOG.debug("artwork cache invalidation unavailable", exc_info=True)
+        try:
+            async with asyncio.timeout(REFRESH_TIMEOUT):
                 art = await atv.metadata.artwork(width=256)
-            except Exception:
-                LOG.debug("artwork fetch failed", exc_info=True)
+        except Exception:
+            LOG.debug("artwork fetch failed", exc_info=True)
+            return
+        finally:
+            if self.artwork_fetching == revision:
+                self.artwork_fetching = None
+        # A slow fetch must not replace artwork for a newer item or connection.
+        if self.atv is not atv or self.artwork_revision != revision:
+            return
         if art and art.bytes:
+            self.artwork_loaded = True
             emit("artwork", data=base64.b64encode(art.bytes).decode(), mimetype=art.mimetype)
-        else:
-            emit("artwork", data=None)
+
+    def reset_volume_controls(self):
+        self.volume_revision += 1
+        self.volume_request += 1
+        self.volume_slider_failed = False
 
     def volume_state(self):
         atv = self.atv
@@ -549,7 +600,8 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
         # Button support is independent and does not prove that HDMI-CEC is working.
         return {
             "level": level,
-            "available": available(FeatureName.SetVolume) and level is not None,
+            "available": (not self.volume_slider_failed
+                          and available(FeatureName.SetVolume) and level is not None),
             "up_available": available(FeatureName.VolumeUp),
             "down_available": available(FeatureName.VolumeDown),
         }
@@ -666,7 +718,37 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
             raise ValueError("Volume must be between 0 and 100.")
         if not self.volume_state()["available"]:
             raise exceptions.NotSupportedError("Setting an exact volume isn't available on this Apple TV.")
-        await atv.audio.set_volume(float(level))
+        self.volume_request += 1
+        request, revision = self.volume_request, self.volume_revision
+        # pyatv shares one confirmation event between volume commands. Serialize
+        # slider writes and physical steps, retaining only the latest queued level.
+        async with self.volume_commands:
+            if (self.atv is not atv or self.volume_revision != revision
+                    or request != self.volume_request or self.volume_slider_failed):
+                return
+            current = self.volume_state()["level"]
+            if current is not None and math.isclose(current, level, abs_tol=0.1):
+                self.emit_volume()
+                return
+            try:
+                await atv.audio.set_volume(float(level))
+            except TimeoutError:
+                if self.atv is not atv or self.volume_revision != revision:
+                    return
+                state = self.volume_state()
+                # A late/rounded level update can arrive without waking pyatv's
+                # waiter. Prefer that reported level over a spurious timeout.
+                if state["level"] is None or not math.isclose(state["level"], level, abs_tol=1):
+                    self.volume_slider_failed = True
+                    LOG.warning("volume change not confirmed; disabling slider for this output")
+                    message = "The TV didn't confirm the volume change."
+                    if state["up_available"] or state["down_available"]:
+                        message += " Try the volume buttons."
+                    self.emit_volume()
+                    emit("error", command="volume", device_id=self.target_id, message=message)
+                    return
+            if self.atv is atv and self.volume_revision == revision:
+                self.emit_volume()
 
     async def cmd_volume_step(self, msg):
         direction = msg.get("direction")
@@ -675,8 +757,10 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
         # Send physical buttons through Companion when configured. Its Audio API
         # waits for a level update that CEC receivers may never report. Never send
         # a second command just because feedback is absent.
-        await self.remote_button(f"volume_{direction}", device_id=msg.get("device_id"))
-        self.emit_volume()
+        self.volume_request += 1
+        async with self.volume_commands:
+            await self.remote_button(f"volume_{direction}", device_id=msg.get("device_id"))
+            self.emit_volume()
 
     async def cmd_power(self, msg):
         if self.atv is None and msg["on"] and self.target_id:
@@ -700,6 +784,8 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
             return
         LOG.info("connection lost: %s", exception)
         self.atv = None
+        self.reset_artwork()
+        self.reset_volume_controls()
         if self.poll_task:
             self.poll_task.cancel()
             self.poll_task = None
@@ -724,6 +810,8 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
         self.emit_volume()
 
     def outputdevices_update(self, old_devices, new_devices):
+        if old_devices != new_devices:
+            self.reset_volume_controls()
         self.emit_volume()
 
 

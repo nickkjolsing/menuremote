@@ -9,7 +9,7 @@ from pyatv.core import CoreStateDispatcher
 from pyatv.core.facade import FacadeAppleTV
 from pyatv.protocols.companion import CompanionFeatures, CompanionRemoteControl
 from pyatv.protocols.companion.api import HidCommand
-from pyatv.protocols.mrp import MrpFeatures, MrpRemoteControl
+from pyatv.protocols.mrp import MrpAudio, MrpFeatures, MrpRemoteControl, messages, protobuf
 from pyatv.settings import Settings
 
 from test_discovery import bridge, device
@@ -114,6 +114,116 @@ class VolumeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(features.get_feature(FeatureName.SetVolume).state, FeatureState.Unavailable)
         self.assertEqual(features.get_feature(FeatureName.VolumeUp).state, FeatureState.Available)
 
+    async def test_timeout_falls_back_to_buttons_and_preserves_reported_level(self):
+        self.available.update((FeatureName.Volume, FeatureName.SetVolume,
+                               FeatureName.VolumeUp, FeatureName.VolumeDown))
+        self.atv.audio.set_volume.side_effect = TimeoutError
+        with patch.object(bridge, "emit") as emit:
+            await self.bridge.handle({"cmd": "volume", "device_id": "test-tv", "level": 30})
+        self.atv.audio.set_volume.assert_awaited_once_with(30.0)
+        emit.assert_any_call("volume", device_id="test-tv", level=42, available=False,
+                             up_available=True, down_available=True)
+        emit.assert_any_call("error", command="volume", device_id="test-tv",
+                             message="The TV didn't confirm the volume change. Try the volume buttons.")
+        self.assertFalse(self.bridge.volume_state()["available"])
+        with patch.object(bridge, "emit"):
+            self.bridge.volume_update(42, 42)
+            self.bridge.outputdevices_update([], [])
+        self.assertFalse(self.bridge.volume_state()["available"], "Polling must not restore a failed slider")
+        with patch.object(bridge, "emit"):
+            self.bridge.outputdevices_update([], ["new-output"])
+        self.assertTrue(self.bridge.volume_state()["available"])
+
+    async def test_late_reported_level_avoids_a_false_timeout_error(self):
+        self.available.update((FeatureName.Volume, FeatureName.SetVolume))
+
+        async def late_update(level):
+            self.atv.audio.volume = 30.2
+            raise TimeoutError
+
+        self.atv.audio.set_volume.side_effect = late_update
+        with patch.object(bridge, "emit") as emit:
+            await self.bridge.cmd_volume({"device_id": "test-tv", "level": 30})
+        self.assertTrue(self.bridge.volume_state()["available"])
+        self.assertNotIn("error", [event.args[0] for event in emit.call_args_list])
+
+    async def test_unchanged_level_sends_no_command(self):
+        self.available.update((FeatureName.Volume, FeatureName.SetVolume))
+        with patch.object(bridge, "emit"):
+            await self.bridge.cmd_volume({"device_id": "test-tv", "level": 42})
+        self.atv.audio.set_volume.assert_not_awaited()
+
+    async def cancel_task(self, task):
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    async def begin_delayed_volume(self, *, timeout=False):
+        self.available.update((FeatureName.Volume, FeatureName.SetVolume))
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def change(level):
+            started.set()
+            await finish.wait()
+            if timeout:
+                raise TimeoutError
+            self.atv.audio.volume = level
+
+        self.atv.audio.set_volume.side_effect = change
+        first = asyncio.create_task(self.bridge.cmd_volume({"device_id": "test-tv", "level": 20}))
+        self.addAsyncCleanup(self.cancel_task, first)
+        await asyncio.wait_for(started.wait(), 1)
+        return first, finish
+
+    def queue_volume(self, level):
+        task = asyncio.create_task(self.bridge.cmd_volume({"device_id": "test-tv", "level": level}))
+        self.addAsyncCleanup(self.cancel_task, task)
+        return task
+
+    async def test_slider_writes_serialize_and_keep_only_the_latest_queued_level(self):
+        with patch.object(bridge, "emit"):
+            first, finish = await self.begin_delayed_volume()
+            middle, final = self.queue_volume(30), self.queue_volume(40)
+            await asyncio.sleep(0)
+            self.atv.audio.set_volume.assert_awaited_once_with(20.0)
+            finish.set()
+            await asyncio.wait_for(asyncio.gather(first, middle, final), 1)
+        self.assertEqual(self.atv.audio.set_volume.await_args_list, [call(20.0), call(40.0)])
+
+    async def test_timeout_discards_queued_slider_writes_without_retrying(self):
+        with patch.object(bridge, "emit") as emit:
+            first, finish = await self.begin_delayed_volume(timeout=True)
+            final = self.queue_volume(40)
+            await asyncio.sleep(0)
+            finish.set()
+            await asyncio.wait_for(asyncio.gather(first, final), 1)
+        self.atv.audio.set_volume.assert_awaited_once_with(20.0)
+        self.assertEqual(sum(event.args[0] == "error" for event in emit.call_args_list), 1)
+
+    async def test_output_change_invalidates_queued_writes_and_old_timeouts(self):
+        with patch.object(bridge, "emit") as emit:
+            first, finish = await self.begin_delayed_volume(timeout=True)
+            final = self.queue_volume(40)
+            await asyncio.sleep(0)
+            self.bridge.outputdevices_update([], ["new-output"])
+            finish.set()
+            await asyncio.wait_for(asyncio.gather(first, final), 1)
+        self.atv.audio.set_volume.assert_awaited_once()
+        self.assertTrue(self.bridge.volume_state()["available"])
+        self.assertNotIn("error", [event.args[0] for event in emit.call_args_list])
+
+    async def test_step_waits_for_slider_and_cancels_older_queued_levels(self):
+        with patch.object(bridge, "emit"), patch.object(self.bridge, "remote_button", new=AsyncMock()) as button:
+            first, finish = await self.begin_delayed_volume()
+            pending = self.queue_volume(30)
+            step = asyncio.create_task(self.bridge.cmd_volume_step({"device_id": "test-tv", "direction": "up"}))
+            self.addAsyncCleanup(self.cancel_task, step)
+            await asyncio.sleep(0)
+            button.assert_not_awaited()
+            finish.set()
+            await asyncio.wait_for(asyncio.gather(first, pending, step), 1)
+        self.atv.audio.set_volume.assert_awaited_once_with(20.0)
+        button.assert_awaited_once_with("volume_up", device_id="test-tv")
+
 
 class VolumeButtonRoutingTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -152,6 +262,28 @@ class VolumeButtonRoutingTests(unittest.IsolatedAsyncioTestCase):
             call(True, HidCommand.VolumeDown), call(False, HidCommand.VolumeDown),
         ])
         self.assertEqual(self.atv.remote_control.main_protocol, Protocol.MRP)
+
+    async def test_real_mrp_confirmation_timeout_switches_to_physical_buttons(self):
+        protocol = Mock(send=AsyncMock())
+        protocol.device_info = messages.create(protobuf.DEVICE_INFO_MESSAGE)
+        protobuf.extract_inner(protocol.device_info).deviceUID = "test-output"
+        audio = MrpAudio(protocol, Mock())
+        audio._volume_controls_available = True
+        audio._volume_controls_absolute = True
+        audio._volume = 42.0
+        audio._volume_event.wait = AsyncMock(side_effect=TimeoutError)
+        self.atv.audio.register(audio, Protocol.MRP)
+        self.atv.features.get(Protocol.MRP).audio = audio
+        self.assertTrue(self.bridge.volume_state()["available"])
+        with patch.object(bridge, "emit"):
+            await self.bridge.handle({"cmd": "volume", "device_id": "test-tv", "level": 30})
+            self.assertFalse(self.bridge.volume_state()["available"])
+            await self.bridge.cmd_volume_step({"direction": "down", "device_id": "test-tv"})
+        protocol.send.assert_awaited_once()
+        self.assertAlmostEqual(protobuf.extract_inner(protocol.send.await_args.args[0]).volume, 0.3)
+        self.assertEqual(self.api.hid_command.await_args_list, [
+            call(True, HidCommand.VolumeDown), call(False, HidCommand.VolumeDown),
+        ])
 
     async def test_failed_press_restores_routing_and_does_not_send_a_second_command(self):
         self.api.hid_command.side_effect = bridge.exceptions.ConnectionFailedError("lost")
