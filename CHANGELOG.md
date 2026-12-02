@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.1](https://github.com/nickkjolsing/menuremote/compare/v1.4.0...v1.4.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* refresh artwork and refine remote volume controls ([f6665f8](https://github.com/nickkjolsing/menuremote/commit/f6665f8dc1c2d940b952a3b9e061ed9ad188f895))
+
 ## [1.4.0](https://github.com/nickkjolsing/menuremote/compare/v1.3.1...v1.4.0) (2026-11-25)
 
 
