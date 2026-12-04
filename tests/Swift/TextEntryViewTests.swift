@@ -54,6 +54,12 @@ enum TextEntryViewTests {
         let compactHeight = hosting.fittingSize.height
         let navigationResponder = window.firstResponder
 
+        let shortPlayback = model.nowPlaying
+        model.nowPlaying = NowPlaying(["state": "paused", "title": "Sample", "position": 36_859.0, "total": 38_945.0])
+        await settle()
+        precondition(abs(hosting.fittingSize.height - compactHeight) < 1, "Long timestamps wrapped onto another line")
+        model.nowPlaying = shortPlayback
+
         func key(_ characters: String, code: UInt16) async {
             for type: NSEvent.EventType in [.keyDown, .keyUp] {
                 window.sendEvent(NSEvent.keyEvent(with: type, location: .zero,
@@ -78,7 +84,8 @@ enum TextEntryViewTests {
         await key(" ", code: 49)
         await key("[", code: 33)
         precondition(model.textDraft == "h [", "Unexpected typing: draft=\(model.textDraft.debugDescription), editor=\(String(describing: (window.firstResponder as? NSTextView)?.string)), active=\(NSApp.isActive), keyWindow=\(window.isKeyWindow)")
-        precondition(model.nowPlaying.state == "paused", "Space toggled playback while typing")
+        precondition(!model.playbackButtonIsPlaying && model.pendingPlayback == nil,
+                     "Space toggled playback while typing")
         await key("\u{7f}", code: 51)
         precondition(model.textDraft == "h ", "Delete did not edit the draft")
         let composerHeight = hosting.fittingSize.height
@@ -201,7 +208,7 @@ enum TextEntryViewTests {
             Button { taps += 1 } label: {
                 Circle().fill(.gray).frame(width: 52, height: 52).contentShape(Circle())
             }
-            .buttonStyle(SelectButtonStyle { holds += 1 })
+            .buttonStyle(SelectButtonStyle(isFlashing: false, onHold: { holds += 1 }, onHoldRelease: {}))
             .frame(width: 100, height: 100)
         )
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),

@@ -93,21 +93,94 @@ enum RemoteModelTests {
         }
     }
 
-    static func testVariableSpeedPlaybackShowsPauseAndCanToggle() {
+    static func testPlayPausePredictsTheIconAndConfirmsWithoutChangingReportedState() {
         withModel { model in
             model.handle(["event": "connected", "device": oldDevice])
+            precondition(!model.canTogglePlayback, "Idle playback should dim the transport button")
+            model.playPause()
+            precondition(model.nowPlaying.state == "idle", "A remote key should not invent playback")
             model.handle([
                 "event": "now_playing", "state": "seeking", "title": "Sample",
                 "position": 10.0, "total": 100.0,
             ])
             precondition(model.nowPlaying.isPlaying, "Variable speed playback should show Pause")
-            precondition(!model.nowPlaying.isIdle)
+            precondition(model.canTogglePlayback)
             model.playPause()
-            precondition(model.nowPlaying.state == "paused", "Clicking Pause should pause optimistically")
-            model.handle(["event": "now_playing", "state": "paused", "title": "Sample"])
-            precondition(!model.nowPlaying.isPlaying)
+            precondition(!model.playbackButtonIsPlaying && model.nowPlaying.state == "seeking",
+                         "Show the Play icon immediately while retaining the reported playback state")
+            let paused: [String: Any] = ["event": "now_playing", "state": "paused", "title": "Sample"]
+            model.handle(paused)
+            precondition(model.pendingPlayback == nil && !model.playbackButtonIsPlaying)
             model.playPause()
-            precondition(model.nowPlaying.state == "playing", "Clicking Play should resume")
+            model.handle(paused)
+            precondition(model.playbackButtonIsPlaying && !model.nowPlaying.isPlaying,
+                         "A repeated report of the original state should not undo the icon immediately")
+            model.handle(["event": "now_playing", "state": "playing", "title": "Sample"])
+            precondition(model.pendingPlayback == nil && model.playbackButtonIsPlaying)
+            model.playPause()
+            model.handle(["event": "now_playing", "state": "stopped", "title": "Sample"])
+            precondition(model.pendingPlayback == nil && !model.canTogglePlayback,
+                         "Retained media metadata should not enable stopped playback")
+        }
+    }
+
+    static func testRapidPlayPauseKeepsTheLatestIconUntilConfirmationOrFailure() {
+        withModel { model in
+            model.handle(["event": "connected", "device": oldDevice])
+            let paused = ["event": "now_playing", "state": "paused", "title": "Sample"]
+            let playing = ["event": "now_playing", "state": "playing", "title": "Sample"]
+            model.handle(paused)
+            model.playPause()
+            let first = model.pendingPlayback!.request
+            model.playPause()
+            model.playPause()
+            let latest = model.pendingPlayback!.request
+            model.handle(playing)
+            model.handle(paused)
+            model.handle(["event": "error", "command": "play_pause", "request": first, "message": "Failed"])
+            precondition(model.playbackButtonIsPlaying && model.pendingPlayback?.request == latest,
+                         "Earlier reports and errors should leave the latest predicted icon in place")
+            model.handle(playing)
+            precondition(model.pendingPlayback == nil && model.playbackButtonIsPlaying)
+
+            model.playPause()
+            let failed = model.pendingPlayback!.request
+            model.handle(["event": "error", "command": "play_pause", "request": failed, "message": "Failed"])
+            precondition(model.pendingPlayback == nil && model.playbackButtonIsPlaying,
+                         "Revert immediately to the reported icon if the current command fails")
+
+            model.playPause()
+            model.handle(["event": "disconnected", "reason": "user"])
+            precondition(model.pendingPlayback == nil, "Disconnect must clear the pending playback request")
+        }
+    }
+
+    static func testUnconfirmedPlayPauseReturnsToTheReportedIcon() async {
+        let model = RemoteModel(startAutomatically: false)
+        model.handle(["event": "connected"])
+        model.handle(["event": "now_playing", "state": "paused", "title": "Sample"])
+        model.playPause()
+        precondition(model.playbackButtonIsPlaying)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while model.pendingPlayback != nil && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(model.pendingPlayback == nil && !model.playbackButtonIsPlaying,
+                     "An ignored Play on the Home Screen must return to the reported icon")
+    }
+
+    static func testSeekingDoesNotMaskPlaybackUpdates() {
+        withModel { model in
+            model.handle(["event": "connected", "device": oldDevice])
+            let playing: [String: Any] = ["event": "now_playing", "state": "playing", "title": "Sample",
+                                          "position": 10.0, "total": 100.0]
+            model.handle(playing)
+            model.seek(to: 45)
+            model.handle(playing)
+            precondition(model.nowPlaying.position == 45, "An in-flight update should not undo the seek")
+            model.handle(["event": "now_playing", "state": "paused", "title": "Sample", "position": 12.0])
+            precondition(!model.nowPlaying.isPlaying && model.nowPlaying.position == 12,
+                         "A seek should not override confirmed changes in playback")
         }
     }
 
@@ -245,12 +318,15 @@ enum RemoteModelTests {
         }
     }
 
-    static func main() {
+    static func main() async {
         testOldConnectionEventsDoNotDismissDevicePicker()
         testOldConnectionDoesNotCancelReplacementPairing()
         testScanFailureStopsSpinnerAndAllowsRetry()
         testDeviceListRefreshesAndReadsHardwareAndSoftware()
-        testVariableSpeedPlaybackShowsPauseAndCanToggle()
+        testPlayPausePredictsTheIconAndConfirmsWithoutChangingReportedState()
+        testRapidPlayPauseKeepsTheLatestIconUntilConfirmationOrFailure()
+        await testUnconfirmedPlayPauseReturnsToTheReportedIcon()
+        testSeekingDoesNotMaskPlaybackUpdates()
         testDeviceNamesSurviveRelaunchAndRefreshOnConnection()
         testTextNeedsCapabilityAndFocusAndOnlyClearsOnMatchingAcknowledgement()
         testTextFailureRetainsDraftAndDisconnectInvalidatesAcknowledgements()
@@ -258,6 +334,6 @@ enum RemoteModelTests {
         testTextEntryFollowsTVFocusAndStopsWhenConnectionIsLost()
         testVolumeControlsFollowCapabilitiesAndNeverInventALevel()
         testVolumeResetsOnDisconnectAndIgnoresOldDeviceUpdates()
-        print("All 12 remote model tests passed")
+        print("All 15 remote model tests passed")
     }
 }
