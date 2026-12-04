@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/nickkjolsing/menuremote/compare/v1.4.1...v1.5.0) (2026-12-04)
+
+
+### Features
+
+* improve remote and playback feedback ([f5d370c](https://github.com/nickkjolsing/menuremote/commit/f5d370c1fd59f0dfb6eb77815a1d4162dde1c87c))
+
 ## [1.4.1](https://github.com/nickkjolsing/menuremote/compare/v1.4.0...v1.4.1) (2026-12-02)
 
 
