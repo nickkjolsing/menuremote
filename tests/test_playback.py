@@ -4,9 +4,10 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock, call, patch
 
-from pyatv.const import InputAction, Protocol
+from pyatv.const import DeviceState, InputAction, Protocol
 from pyatv.core import CoreStateDispatcher
 from pyatv.core.facade import FacadeAppleTV
+from pyatv.interface import Playing
 from pyatv.protocols.companion import CompanionRemoteControl
 from pyatv.protocols.companion.api import HidCommand
 from pyatv.protocols.mrp import MrpRemoteControl, protobuf
@@ -33,9 +34,9 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         self.api = Mock(hid_command=AsyncMock())
         self.companion = CompanionRemoteControl(self.api)
         self.atv.remote_control.register(self.companion, Protocol.Companion)
-        self.after_command = patch.object(self.bridge, "after_command", new=AsyncMock())
-        self.refresh = self.after_command.start()
-        self.addCleanup(self.after_command.stop)
+        refresh = patch.object(self.bridge, "refresh_after_play_pause", new=AsyncMock())
+        self.refresh = refresh.start()
+        self.addCleanup(refresh.stop)
 
     async def asyncTearDown(self):
         await self.bridge.disconnect()
@@ -60,6 +61,12 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
             await self.bridge.cmd_play_pause({})
         self.assertEqual(self.atv.remote_control.main_protocol, Protocol.MRP)
         self.refresh.assert_not_awaited()
+
+    async def test_play_pause_error_identifies_the_failed_request(self):
+        self.api.hid_command.side_effect = bridge.exceptions.ConnectionFailedError("lost")
+        with patch.object(bridge, "emit") as emit, self.assertLogs(bridge.LOG, level="ERROR"):
+            await self.bridge.handle({"cmd": "play_pause", "request": "playback-1"})
+        emit.assert_called_once_with("error", command="play_pause", message="lost", request="playback-1")
 
     async def test_older_tv_without_companion_uses_mrp(self):
         self.atv = FacadeAppleTV(device(), self.session, CoreStateDispatcher(), Settings())
@@ -170,6 +177,74 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "unknown key"):
             await self.bridge.cmd_key({"key": "invalid", "hold": True})
         self.api.hid_command.assert_not_awaited()
+
+
+class PlaybackRefreshTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.bridge = bridge.Bridge(asyncio.get_running_loop(), "unused.conf")
+        self.atv = Mock()
+        self.bridge.atv = self.atv
+        self.bridge.playback_state = DeviceState.Paused
+        self.bridge.remote_button = AsyncMock()
+        self.bridge.publish_artwork = AsyncMock()
+        self.atv.features.in_state.return_value = False
+        self.playing = self.atv.metadata.playing = AsyncMock()
+        events = patch.object(bridge, "emit")
+        self.emit = events.start()
+        self.addCleanup(events.stop)
+
+    async def test_immediate_confirmation_has_no_sleep_and_stops_checking(self):
+        self.playing.return_value = Playing(device_state=DeviceState.Playing)
+        with patch.object(bridge.asyncio, "sleep", new=AsyncMock()) as sleep:
+            await self.bridge.cmd_play_pause({})
+        self.bridge.remote_button.assert_awaited_once_with("play_pause")
+        self.playing.assert_awaited_once()
+        sleep.assert_not_awaited()
+        self.assertEqual(self.emit.call_args.kwargs["state"], "playing")
+
+    async def test_rechecks_loading_or_unchanged_playback_and_publishes_confirmation(self):
+        self.playing.side_effect = [Playing(device_state=state) for state in (
+            DeviceState.Paused, DeviceState.Loading, DeviceState.Playing,
+        )]
+        with patch.object(bridge, "PLAY_PAUSE_REFRESH_DELAYS", (0, 0, 0, 0)):
+            await self.bridge.cmd_play_pause({})
+        self.assertEqual(self.playing.await_count, 3)
+        self.emit.assert_called_once()
+        self.assertEqual(self.emit.call_args.kwargs["state"], "playing")
+
+    async def test_ignored_press_does_not_publish_a_toggle(self):
+        self.playing.return_value = Playing(device_state=DeviceState.Paused)
+        with patch.object(bridge, "PLAY_PAUSE_REFRESH_DELAYS", (0, 0, 0)):
+            await self.bridge.cmd_play_pause({})
+        self.assertEqual(self.playing.await_count, 3)
+        self.emit.assert_not_called()
+
+    async def test_push_confirmation_wins_over_an_in_flight_read(self):
+        async def read_old_state():
+            await self.bridge.publish(Playing(device_state=DeviceState.Playing))
+            return Playing(device_state=DeviceState.Idle)
+
+        self.playing.side_effect = read_old_state
+        with patch.object(bridge, "PLAY_PAUSE_REFRESH_DELAYS", (0, 0, 0)):
+            await self.bridge.cmd_play_pause({})
+        self.playing.assert_awaited_once()
+        self.emit.assert_called_once()
+        self.assertEqual(self.emit.call_args.kwargs["state"], "playing")
+
+    async def test_superseded_and_disconnected_checks_ignore_their_results(self):
+        async def complete_after_new_press():
+            self.bridge.play_pause_request += 1
+            return Playing(device_state=DeviceState.Playing)
+
+        async def complete_after_disconnect():
+            self.bridge.atv = None
+            return Playing(device_state=DeviceState.Playing)
+
+        for side_effect in (complete_after_new_press, complete_after_disconnect):
+            self.playing.side_effect = side_effect
+            await self.bridge.cmd_play_pause({})
+        self.assertEqual(self.playing.await_count, 2)
+        self.emit.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -36,6 +36,10 @@ struct NowPlaying: Equatable {
 
     // pyatv reports nonstandard playback rates (e.g. 1.25x) as seeking.
     var isPlaying: Bool { state == "playing" || state == "seeking" }
+    var transportIsPlaying: Bool? {
+        if isPlaying { return true }
+        return state == "paused" ? false : nil
+    }
     var isIdle: Bool { state == "idle" || state == "stopped" || title == nil }
 
     func supports(_ feature: String) -> Bool { features[feature] ?? false }
@@ -96,13 +100,25 @@ final class RemoteModel: ObservableObject {
         var error: String?
     }
 
-    @Published var phase: Phase = .settingUp("Starting…")
+    struct PendingPlayback {
+        let request: String
+        let isPlaying: Bool
+        var remainingTransitions: Int
+        var lastReportedIsPlaying: Bool
+    }
+
+    @Published var phase: Phase = .settingUp("Starting…") {
+        didSet {
+            if oldValue == .connected && phase != .connected { clearPendingPlayback() }
+        }
+    }
     @Published var devices: [AppleTVDevice] = []
     @Published var scanning = false
     @Published var scanError: String?
     @Published var pairing: Pairing?
     @Published var deviceName = "Apple TV"
     @Published var nowPlaying = NowPlaying()
+    @Published private(set) var pendingPlayback: PendingPlayback?
     @Published var artwork: NSImage?
     @Published var volume: Double?
     @Published var volumeAvailable = false
@@ -128,15 +144,16 @@ final class RemoteModel: ObservableObject {
     private let bridge = BridgeProcess()
     private var restartAttempts = 0
     private var errorClearTask: Task<Void, Never>?
+    private var playbackTimeoutTask: Task<Void, Never>?
     private var lastVolumeSend = Date.distantPast
-    /// Optimistic state shown after a local play/pause/skip/seek. Updates from the
-    /// Apple TV that contradict it are ignored until it confirms or this expires,
-    /// so stale updates already in flight don't make the UI flicker back.
-    private var expected: (state: String, position: Double?, until: Date)?
+    /// A recent seek target, retained briefly while older progress updates arrive.
+    private var expectedPosition: (value: Double, until: Date)?
     /// Whether the bridge holds a live connection, even while another screen is shown.
     private var bridgeConnected = false
 
     var isConnected: Bool { phase == .connected }
+    var canTogglePlayback: Bool { isConnected && (pendingPlayback != nil || nowPlaying.transportIsPlaying != nil) }
+    var playbackButtonIsPlaying: Bool { pendingPlayback?.isPlaying ?? nowPlaying.isPlaying }
     var volumeControlMode: VolumeControlMode {
         if volumeAvailable, let volume, volume.isFinite, (0...100).contains(volume) { return .slider }
         return volumeUpAvailable || volumeDownAvailable ? .buttons : .unavailable
@@ -220,6 +237,7 @@ final class RemoteModel: ObservableObject {
         case "connected":
             restartAttempts = 0
             bridgeConnected = true
+            clearPendingPlayback()
             guard !choosingDevice else { break }
             resetVolume()
             if let device = (e["device"] as? [String: Any]).flatMap(AppleTVDevice.init) {
@@ -248,6 +266,7 @@ final class RemoteModel: ObservableObject {
             powerOn = false
         case "disconnected":
             bridgeConnected = false
+            clearPendingPlayback()
             resetVolume()
             resetKeyboard()
             if !choosingDevice && (e["reason"] as? String) != "user" {
@@ -291,6 +310,10 @@ final class RemoteModel: ObservableObject {
             textError = nil
         case "error":
             let message = e["message"] as? String ?? "Unknown error"
+            if e["command"] as? String == "play_pause", let request = e["request"] as? String,
+               request == pendingPlayback?.request {
+                clearPendingPlayback()
+            }
             if e["command"] as? String == "text" {
                 guard let request = e["request"] as? String, request == textRequestID else { break }
                 finishTextRequest()
@@ -478,54 +501,80 @@ final class RemoteModel: ObservableObject {
     // MARK: - Playback
 
     private func applyNowPlaying(_ update: NowPlaying) {
-        guard let expected, Date() < expected.until else {
-            self.expected = nil
+        defer { reconcilePlayback(with: update) }
+        guard let expectedPosition, Date() < expectedPosition.until,
+              update.state == nowPlaying.state, update.title == nowPlaying.title, update.app == nowPlaying.app,
+              let position = update.position, abs(position - expectedPosition.value) >= 3 else {
+            self.expectedPosition = nil
             nowPlaying = update
             return
         }
-        let stateMatches = update.state == expected.state
-        let positionMatches = expected.position.map { target in
-            update.position.map { abs($0 - target) < 3 } ?? true
-        } ?? true
-        if stateMatches && positionMatches {
-            self.expected = nil
-            nowPlaying = update
-        } else {
-            // Take the new metadata but keep the optimistic playback state.
-            var merged = update
-            merged.state = nowPlaying.state
-            merged.position = nowPlaying.position
-            merged.sampledAt = nowPlaying.sampledAt
-            nowPlaying = merged
-        }
+
+        var merged = update
+        merged.position = nowPlaying.position
+        merged.sampledAt = nowPlaying.sampledAt
+        nowPlaying = merged
     }
 
-    private func setOptimistic(state: String? = nil, position: Double?) {
+    private func setOptimisticPosition(_ position: Double) {
         let now = Date()
-        if let position {
-            nowPlaying.position = max(0, min(position, nowPlaying.total ?? .greatestFiniteMagnitude))
-        } else {
-            nowPlaying.position = nowPlaying.position(at: now)
-        }
+        let target = max(0, min(position, nowPlaying.total ?? .greatestFiniteMagnitude))
+        nowPlaying.position = target
         nowPlaying.sampledAt = now
-        if let state { nowPlaying.state = state }
-        expected = (nowPlaying.state, position == nil ? nil : nowPlaying.position, now.addingTimeInterval(2))
+        expectedPosition = (target, now.addingTimeInterval(2))
     }
 
     func playPause() {
-        setOptimistic(state: nowPlaying.isPlaying ? "paused" : "playing", position: nil)
-        bridge.send(["cmd": "play_pause"])
+        guard isConnected else { return }
+        let request = UUID().uuidString
+        if let reported = pendingPlayback?.lastReportedIsPlaying ?? nowPlaying.transportIsPlaying {
+            pendingPlayback = PendingPlayback(request: request, isPlaying: !playbackButtonIsPlaying,
+                                              remainingTransitions: (pendingPlayback?.remainingTransitions ?? 0) + 1,
+                                              lastReportedIsPlaying: reported)
+            playbackTimeoutTask?.cancel()
+            playbackTimeoutTask = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(2)) }
+                catch { return }
+                guard let self, self.pendingPlayback?.request == request else { return }
+                self.clearPendingPlayback()
+            }
+        }
+        bridge.send(["cmd": "play_pause", "request": request])
+    }
+
+    private func reconcilePlayback(with update: NowPlaying) {
+        guard var pendingPlayback else { return }
+        if update.state == "idle" || update.state == "stopped" {
+            clearPendingPlayback()
+            return
+        }
+        guard let reported = update.transportIsPlaying, reported != pendingPlayback.lastReportedIsPlaying else { return }
+        // A report for an earlier tap must not override a more recent tap.
+        pendingPlayback.lastReportedIsPlaying = reported
+        pendingPlayback.remainingTransitions -= 1
+        if pendingPlayback.remainingTransitions == 0 {
+            clearPendingPlayback()
+        } else {
+            self.pendingPlayback = pendingPlayback
+        }
+    }
+
+    private func clearPendingPlayback() {
+        guard pendingPlayback != nil else { return }
+        playbackTimeoutTask?.cancel()
+        playbackTimeoutTask = nil
+        pendingPlayback = nil
     }
 
     func skip(_ seconds: Double) {
         if let pos = nowPlaying.position(at: Date()) {
-            setOptimistic(position: pos + seconds)
+            setOptimisticPosition(pos + seconds)
         }
         bridge.send(["cmd": "skip", "seconds": seconds])
     }
 
     func seek(to position: Double) {
-        setOptimistic(position: position)
+        setOptimisticPosition(position)
         bridge.send(["cmd": "seek", "position": Int(position)])
     }
 

@@ -1,5 +1,7 @@
 import SwiftUI
 
+private let controlColumnWidth: CGFloat = 44
+
 struct PlayerView: View {
     @EnvironmentObject var model: RemoteModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -74,7 +76,7 @@ struct PlayerView: View {
             Artwork(image: model.artwork)
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.deviceName)
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Text(np.isIdle ? "Not Playing" : (np.title ?? ""))
                     .font(.headline).lineLimit(1)
                 if let subtitle = np.isIdle ? np.app : np.subtitle {
@@ -82,7 +84,7 @@ struct PlayerView: View {
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
             SettingsMenu()
         }
     }
@@ -109,8 +111,9 @@ struct PlayerView: View {
             let total = np.total ?? 0
             let live = np.position(at: context.date) ?? 0
             let position = scrubFraction.map { $0 * total } ?? live
+            let referenceTime = "−" + format(max(total, position))
             HStack(spacing: 10) {
-                Text(format(position)).frame(width: 44, alignment: .leading)
+                timeLabel(format(position), reserving: referenceTime, alignment: .leading)
                 ScrubBar(
                     value: total > 0 ? position / total : 0,
                     enabled: connected && total > 0 && np.supports("set_position"),
@@ -120,43 +123,58 @@ struct PlayerView: View {
                         scrubFraction = nil
                     }
                 )
-                Text(total > 0 ? "-" + format(max(0, total - position)) : "--:--")
-                    .frame(width: 44, alignment: .trailing)
+                timeLabel(total > 0 ? "−" + format(max(0, total - position)) : "--:--",
+                          reserving: referenceTime, alignment: .trailing)
             }
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
         }
     }
 
+    private func timeLabel(_ value: String, reserving reference: String, alignment: Alignment) -> some View {
+        ZStack(alignment: alignment) {
+            Text(reference).hidden().accessibilityHidden(true)
+            Text(value)
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(minWidth: controlColumnWidth, alignment: alignment)
+    }
+
     private var transport: some View {
-        HStack {
-            IconButton(systemName: "appletvremote.gen4", size: 17, active: showRemote, help: "Remote") {
+        HStack(spacing: 0) {
+            IconButton(systemName: "appletvremote.gen4", size: 17, hitSize: controlColumnWidth,
+                       active: showRemote, help: "Remote") {
                 showRemote.toggle()
             }
-            Spacer()
-            IconButton(systemName: "gobackward.10", size: 24, help: "Back 10 seconds") {
-                model.skip(-10)
-            }
-            .disabled(!connected || np.isIdle)
-            Spacer()
-            IconButton(systemName: np.isPlaying ? "pause.fill" : "play.fill", size: 32, help: "Play/Pause") {
+            Spacer(minLength: 0)
+            skipButton(.backward)
+            Spacer(minLength: 0)
+            let isPlaying = model.playbackButtonIsPlaying
+            let playbackLabel = isPlaying ? "Pause" : "Play"
+            IconButton(systemName: isPlaying ? "pause.fill" : "play.fill", size: 32, hitSize: controlColumnWidth,
+                       help: model.canTogglePlayback ? playbackLabel : "No playback controls available") {
                 model.playPause()
             }
-            .disabled(!connected)
-            .frame(width: 44)
-            Spacer()
-            IconButton(systemName: "goforward.10", size: 24, help: "Forward 10 seconds") {
-                model.skip(10)
-            }
-            .disabled(!connected || np.isIdle)
-            Spacer()
-            IconButton(systemName: "power", size: 17, tint: model.powerOn == true ? .green : nil,
+            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace, options: .speed(2.5)))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isPlaying)
+            .disabled(!model.canTogglePlayback)
+            .accessibilityLabel(playbackLabel)
+            Spacer(minLength: 0)
+            skipButton(.forward)
+            Spacer(minLength: 0)
+            IconButton(systemName: "power", size: 17, hitSize: controlColumnWidth,
+                       tint: model.powerOn == true ? .green : nil,
                        help: model.powerOn == true ? "Put to sleep" : "Turn on") {
                 model.togglePower()
             }
             .disabled(!(connected || model.phase == .asleep))
         }
-        .padding(.horizontal, 2)
+    }
+
+    private func skipButton(_ direction: SkipButton.Direction) -> some View {
+        SkipButton(direction: direction) { model.skip(direction.rawValue) }
+            .disabled(!connected || np.isIdle)
     }
 
     private var volume: some View {
@@ -166,7 +184,7 @@ struct PlayerView: View {
                 HStack(spacing: 10) {
                     Button { model.changeVolume(up: false) } label: {
                         Image(systemName: "speaker.fill")
-                            .frame(width: 18, height: 24)
+                            .frame(width: controlColumnWidth, height: 24)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -182,7 +200,7 @@ struct PlayerView: View {
                     .accessibilityLabel("Volume")
                     Button { model.changeVolume(up: true) } label: {
                         Image(systemName: "speaker.wave.3.fill")
-                            .frame(width: 18, height: 24)
+                            .frame(width: controlColumnWidth, height: 24)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -347,22 +365,24 @@ struct Artwork: View {
     }
 }
 
-struct IconButton: View {
-    var systemName: String
+struct IconButton<Mark: View>: View {
     var size: CGFloat
+    var hitSize: CGFloat? = nil
     var active = false
     var tint: Color?
     var help: String
     var action: () -> Void
+    @ViewBuilder var mark: () -> Mark
     @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
+        let diameter = hitSize ?? size + 16
         Button(action: action) {
-            Image(systemName: systemName)
+            mark()
                 .font(.system(size: size, weight: .medium))
                 .foregroundStyle(tint ?? (active ? Color.accentColor : Color.primary))
-                .frame(width: size + 16, height: size + 16)
+                .frame(width: diameter, height: diameter)
                 .background(Circle().fill(.primary.opacity(hovering && isEnabled ? 0.1 : 0)))
                 .contentShape(Circle())
         }
@@ -370,6 +390,69 @@ struct IconButton: View {
         .opacity(isEnabled ? 1 : 0.35)
         .onHover { hovering = $0 }
         .help(help)
+    }
+}
+
+extension IconButton where Mark == Image {
+    init(systemName: String, size: CGFloat, hitSize: CGFloat? = nil, active: Bool = false, tint: Color? = nil,
+         help: String, action: @escaping () -> Void) {
+        self.init(size: size, hitSize: hitSize, active: active, tint: tint, help: help, action: action) {
+            Image(systemName: systemName)
+        }
+    }
+}
+
+private struct SkipButton: View {
+    enum Direction: Double {
+        case backward = -10
+        case forward = 10
+    }
+
+    let direction: Direction
+    let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sweepCount = 0
+
+    var body: some View {
+        let backward = direction == .backward
+        let shouldAnimate = !reduceMotion
+        let help = backward ? "Back 10 seconds" : "Forward 10 seconds"
+        let symbolSize: CGFloat = 32
+        let ringCenterOffset: CGFloat = 1.5
+        let rotationAnchor = UnitPoint(x: 0.5, y: 0.5 + ringCenterOffset / symbolSize)
+        let symbol = Rectangle().fill(Color.primary)
+            .frame(width: symbolSize, height: symbolSize)
+            .mask {
+                Image(systemName: backward ? "gobackward.10" : "goforward.10")
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(.white)
+            }
+        let numeralMask = Rectangle().fill(.white).frame(width: 14, height: 11).offset(y: ringCenterOffset)
+        IconButton(size: 24, hitSize: controlColumnWidth, help: help, action: {
+            if shouldAnimate { sweepCount += 1 }
+            action()
+        }) {
+            ZStack {
+                // Keep the native numeral's placement on a stationary layer.
+                symbol
+                    .mask {
+                        Rectangle().fill(.white)
+                            .overlay { numeralMask.blendMode(.destinationOut) }
+                            .compositingGroup()
+                    }
+                    .keyframeAnimator(initialValue: 0.0, trigger: sweepCount) { image, angle in
+                        image.rotationEffect(.degrees(shouldAnimate ? angle : 0), anchor: rotationAnchor)
+                    } keyframes: { _ in
+                        KeyframeTrack(\.self) {
+                            CubicKeyframe(backward ? -32.0 : 32.0, duration: 0.10)
+                            CubicKeyframe(0.0, duration: 0.13)
+                        }
+                    }
+                symbol.mask { numeralMask }
+            }
+            .accessibilityHidden(true)
+        }
+        .accessibilityLabel(help)
     }
 }
 
@@ -384,6 +467,7 @@ struct VolumeStepButtons: View {
             IconButton(systemName: "minus", size: 14, help: "Volume Down", action: decrease)
                 .disabled(!canDecrease)
                 .accessibilityLabel("Volume Down")
+                .frame(width: controlColumnWidth)
             Label("Volume", systemImage: "speaker.wave.2")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -391,6 +475,7 @@ struct VolumeStepButtons: View {
             IconButton(systemName: "plus", size: 14, help: "Volume Up", action: increase)
                 .disabled(!canIncrease)
                 .accessibilityLabel("Volume Up")
+                .frame(width: controlColumnWidth)
         }
     }
 }

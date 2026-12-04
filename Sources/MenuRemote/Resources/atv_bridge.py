@@ -40,6 +40,8 @@ RECONNECT_DELAYS = (2, 5, 10, 30, 60)
 POLL_INTERVAL = 5
 CONNECT_TIMEOUT = 30
 REFRESH_TIMEOUT = 10
+PLAY_PAUSE_REFRESH_DELAYS = (0, 0.08, 0.12, 0.20, 0.35, 0.50)
+PLAY_PAUSE_REFRESH_TIMEOUT = 0.35
 CLOSE_TIMEOUT = 5
 # The first search can race macOS's Local Network prompt or interface startup.
 # Keep it bounded; subsequent explicit searches remain a single attempt.
@@ -86,6 +88,11 @@ TV_HARDWARE_NAMES = {
 def emit(event, **payload):
     sys.stdout.write(json.dumps({"event": event, **payload}) + "\n")
     sys.stdout.flush()
+
+
+def transport_state(state):
+    # Variable-speed playback still shows Pause.
+    return DeviceState.Playing if state == DeviceState.Seeking else state
 
 
 def is_remote_candidate(conf):
@@ -161,6 +168,8 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
         self.artwork_fetching = None
         self.reconnect_task = None
         self.poll_task = None
+        self.playback_state = None
+        self.play_pause_request = 0
         self.closing = False
         self.connection_commands = asyncio.Lock()
         self.connection_attempt = asyncio.Lock()
@@ -207,7 +216,8 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
                 emit("error", command=cmd, request=msg.get("request"), message=message)
                 return
             LOG.exception("command %s failed", cmd)
-            emit("error", command=cmd, message=str(ex) or type(ex).__name__)
+            reply = {"request": msg["request"]} if "request" in msg else {}
+            emit("error", command=cmd, message=str(ex) or type(ex).__name__, **reply)
 
     # -- discovery & pairing ----------------------------------------------
 
@@ -389,6 +399,7 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
                 "This device does not provide remote controls supported by MenuRemote."
             )
         self.atv = atv
+        self.playback_state = None
         self.reset_volume_controls()
         self.atv.listener = self
         self.atv.push_updater.listener = self
@@ -412,6 +423,7 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
             LOG.info("connected to %s", conf.name)
 
     async def disconnect(self):
+        self.playback_state = None
         self.reset_artwork()
         self.reset_volume_controls()
         if self.poll_task:
@@ -484,6 +496,7 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
         atv = self.atv
         if atv is None:
             return
+        self.playback_state = transport_state(playing.device_state)
         try:
             app = atv.metadata.app
             app_name = app.name if app else None
@@ -689,8 +702,38 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
             emit("text_sent", request=msg.get("request"))
 
     async def cmd_play_pause(self, msg):
+        atv = self.require_atv()
+        previous = self.playback_state
+        self.play_pause_request += 1
+        request = self.play_pause_request
         await self.remote_button("play_pause")
-        await self.after_command()
+        await self.refresh_after_play_pause(atv, previous, request)
+
+    async def refresh_after_play_pause(self, atv, previous, request):
+        # Push updates are preferred. Check promptly in case one is late or missing.
+        for delay in PLAY_PAUSE_REFRESH_DELAYS:
+            if delay:
+                await asyncio.sleep(delay)
+            if self.atv is not atv or self.play_pause_request != request:
+                return
+            observed = self.playback_state
+            if observed not in (previous, DeviceState.Loading):
+                return
+            try:
+                async with asyncio.timeout(PLAY_PAUSE_REFRESH_TIMEOUT):
+                    playing = await atv.metadata.playing()
+            except exceptions.NotSupportedError:
+                return
+            except Exception:
+                LOG.debug("post-play/pause metadata check failed", exc_info=True)
+                continue
+            if self.atv is not atv or self.play_pause_request != request:
+                return
+            if self.playback_state != observed:
+                continue  # A push arrived during the read. Keep the newer state.
+            if transport_state(playing.device_state) not in (previous, DeviceState.Loading):
+                await self.publish(playing)
+                return
 
     async def cmd_skip(self, msg):
         atv = self.require_atv()
@@ -784,6 +827,7 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
             return
         LOG.info("connection lost: %s", exception)
         self.atv = None
+        self.playback_state = None
         self.reset_artwork()
         self.reset_volume_controls()
         if self.poll_task:
