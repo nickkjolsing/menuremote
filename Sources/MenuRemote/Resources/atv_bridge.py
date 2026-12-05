@@ -30,7 +30,9 @@ from pyatv.const import (
     Protocol,
 )
 from pyatv.interface import AudioListener, DeviceListener, KeyboardListener, PowerListener, PushListener, RemoteControl
+from pyatv.protocols import PROTOCOLS
 from pyatv.storage.file_storage import FileStorage
+from zeroconf.asyncio import AsyncServiceBrowser, AsyncZeroconf
 
 LOG = logging.getLogger("atv_bridge")
 REMOTE_NAME = "MenuRemote"
@@ -225,12 +227,32 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
         confs = await pyatv.scan(
             self.loop, timeout=timeout, identifier=identifier, storage=self.storage
         )
+        if not confs:
+            confs = await self.scan_with_zeroconf(identifier, timeout)
+            if confs:
+                LOG.info("found Apple TV using alternate Bonjour discovery")
         # Unknown model/OS information is never a reason to discard a device.
         # Keep every addressable device for both selection and reconnect scans.
         found = [c for c in confs if c.identifier]
         for conf in found:
             self.configs[conf.identifier] = conf
         return found
+
+    async def scan_with_zeroconf(self, identifier, timeout):
+        # pyatv's default scanner and Zeroconf send and assemble mDNS queries
+        # differently. Let the browser collect service records before resolving.
+        types = {"_sleep-proxy._udp.local."}
+        for protocol in PROTOCOLS.values():
+            types.update(f"{name}." for name in protocol.scan())
+        async with AsyncZeroconf() as zeroconf:
+            async with AsyncServiceBrowser(
+                zeroconf.zeroconf, sorted(types), handlers=[lambda **_: None]
+            ):
+                await asyncio.sleep(timeout / 2)
+                return await pyatv.scan(
+                    self.loop, timeout=timeout, identifier=identifier,
+                    storage=self.storage, aiozc=zeroconf,
+                )
 
     async def cmd_scan(self, msg):
         # Coalesce duplicate requests while a search (including retries) is active.

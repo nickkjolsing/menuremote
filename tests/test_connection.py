@@ -49,6 +49,21 @@ class ConnectionRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.emit.assert_any_call("connected", device=bridge.device_dict(self.conf))
         self.assertIsNone(self.bridge.reconnect_task)
 
+    async def test_saved_tv_connects_when_default_discovery_misses_it(self):
+        self.scan.stop()
+        target = self.conf.identifier
+        discovery = AsyncMock(return_value=[])
+        alternate = AsyncMock(return_value=[self.conf])
+        with patch.object(bridge.pyatv, "scan", discovery):
+            with patch.object(self.bridge, "scan_with_zeroconf", alternate):
+                await self.bridge.cmd_connect({"id": target})
+
+        discovery.assert_awaited_once_with(
+            self.bridge.loop, timeout=4, identifier=target, storage=self.bridge.storage)
+        alternate.assert_awaited_once_with(target, 4)
+        self.assertIs(self.bridge.atv, self.atv)
+        self.assertIsNone(self.bridge.reconnect_task)
+
     async def test_hung_connection_times_out_and_schedules_retry(self):
         async def never_connect(*args, **kwargs):
             await asyncio.Future()
