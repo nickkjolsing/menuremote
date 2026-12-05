@@ -1,16 +1,24 @@
 // Run with: bash scripts/render_readme.sh (macOS only).
 // Uses the app's real views with fictional playback data, entirely offline.
 import AppKit
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct ReadmeArtwork {
     @MainActor
     static func main() throws {
+        let arguments = CommandLine.arguments
+        let destination = URL(fileURLWithPath: arguments[1])
+        let fingerprint = arguments[2]
+
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
 
-        let model = RemoteModel(startAutomatically: false)
+        let defaults = UserDefaults(suiteName: "MenuRemote.ReadmePreview.\(UUID())")!
+        defaults.register(defaults: ["showRemote": true])
+        let model = RemoteModel(startAutomatically: false, defaults: defaults)
         model.phase = .connected
         model.deviceName = "Living Room"
         model.nowPlaying = NowPlaying([
@@ -21,18 +29,17 @@ struct ReadmeArtwork {
         ])
         model.volume = 42
         model.volumeAvailable = true
+        model.volumeUpAvailable = true
+        model.volumeDownAvailable = true
         model.powerOn = true
 
-        // Registration defaults keep the expanded remote out of the user's preferences.
-        let domain = "MenuRemote.ReadmePreview"
-        let defaults = UserDefaults(suiteName: domain)!
-        defaults.register(defaults: ["showRemote": true])
-        let view = PlayerView()
+        let view = ContentView()
             .environmentObject(model)
             .environmentObject(AppUpdater())
             .defaultAppStorage(defaults)
             .environment(\.colorScheme, .dark)
-            .frame(width: 340)
+            .accentColor(.blue)
+            .fixedSize(horizontal: false, vertical: true)
             .background(Color(red: 0.13, green: 0.13, blue: 0.15))
         let hosting = NSHostingView(rootView: view)
         hosting.appearance = NSAppearance(named: .darkAqua)
@@ -119,11 +126,38 @@ struct ReadmeArtwork {
         }
 
         NSGraphicsContext.restoreGraphicsState()
-        let destination = URL(fileURLWithPath: "docs/images/menuremote.png")
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
-        try bitmap.representation(using: .png, properties: [:])!.write(to: destination)
+        let data = NSMutableData()
+        guard let image = bitmap.cgImage,
+              let png = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(png, image, [
+            kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGDescription: fingerprint],
+        ] as CFDictionary)
+        guard CGImageDestinationFinalize(png) else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: destination, options: .atomic)
         print("Wrote \(destination.path)")
+
+        if arguments.count == 4 {
+            // SwiftUI and SF Symbols can render differently across macOS versions.
+            let checkedIn = URL(fileURLWithPath: arguments[3])
+            guard sourceFingerprint(in: checkedIn) == fingerprint else {
+                let message = "README preview is stale. Run bash scripts/render_readme.sh or use the CI preview, then commit docs/images/menuremote.png.\n"
+                FileHandle.standardError.write(Data(message.utf8))
+                exit(1)
+            }
+        }
+    }
+
+    static func sourceFingerprint(in url: URL) -> String? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any] else {
+            return nil
+        }
+        return png[kCGImagePropertyPNGDescription] as? String
     }
 
     static func color(_ hex: Int) -> NSColor {

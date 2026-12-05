@@ -1,4 +1,4 @@
-![MenuRemote — Apple TV playback controls and an expanded remote in your Mac’s menu bar.](docs/images/menuremote.png)
+![MenuRemote showing Apple TV playback and volume controls above an expanded clickpad with Back, TV, and Play/Pause buttons on the left.](docs/images/menuremote.png)
 
 <p align="center">
   <img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-222222?logo=apple&amp;logoColor=white">
@@ -8,21 +8,20 @@
 
 # MenuRemote
 
-A native macOS menu bar remote for Apple TV. See what's playing and control playback.
+A native macOS menu bar remote for Apple TV.
 
-- Artwork, playback progress, seeking, and 10-second skips
-- Direction pad, keyboard controls, volume, and sleep/wake
-- Send text from your Mac to the active text field on Apple TV
-- Automatic reconnect, device switching, and optional launch at login
-- Manual in-app updates from GitHub Releases
+- See what's playing with artwork and elapsed and remaining time. Seek or skip 10 seconds when supported.
+- Navigate with the clickpad or your Mac keyboard, adjust volume, and put Apple TV to sleep or wake it.
+- Type or paste into a compatible Apple TV text field from your Mac.
+- Reconnect automatically to a saved TV, switch TVs from the menu, and optionally launch at login.
 
 ## Install
 
-**Requires:** Apple silicon and macOS 14+. Keep your Mac and Apple TV on the same local network. Python and the Apple TV helper are included; Homebrew and uv are not required.
+**Requirements** · Apple silicon, macOS 14 or later, and an Apple TV on the same local network. The download includes Python and the Apple TV helper.
 
 Download the ZIP from [Releases](https://github.com/nickkjolsing/menuremote/releases/latest), unzip it, and move **MenuRemote.app** to `/Applications`.
 
-Builds are ad-hoc signed, not notarized. macOS may block downloaded copies.
+The downloads are ad-hoc signed. Gatekeeper may block them because they lack Apple notarization.
 
 <details>
 <summary>Build from source</summary>
@@ -30,7 +29,7 @@ Builds are ad-hoc signed, not notarized. macOS may block downloaded copies.
 Building requires [Xcode Command Line Tools](https://developer.apple.com/xcode/resources/) and [uv](https://docs.astral.sh/uv/getting-started/installation/). The build downloads a pinned Python and hash-locked dependencies, then packages the helper with PyInstaller. These tools are only needed on the build machine.
 
 ```sh
-xcode-select --install # Skip if already installed; finish before continuing.
+xcode-select --install # Run first if the Command Line Tools are missing.
 git clone https://github.com/nickkjolsing/menuremote.git
 cd menuremote
 ./build.sh --install
@@ -40,31 +39,21 @@ cd menuremote
 
 </details>
 
-On launch, MenuRemote starts its bundled Python 3.13 / pyatv 0.18.0 helper. There are no first-launch dependency downloads. Allow local network access if macOS asks, then select and pair your TV.
+## Pair your Apple TV
 
-Without a saved TV, the panel opens automatically. **Check for Updates…** and **Quit** are visible at the bottom during startup, TV discovery, pairing, and connection errors—even if setup fails. Updating does not require a TV connection. Once connected, both actions are also in the **⋯** menu. Open MenuRemote again from Finder to bring its panel back.
+1. Open MenuRemote and allow local network access if macOS asks. The panel opens automatically when you have no saved TV.
+2. Select your Apple TV and enter the four-digit code shown on the TV. Pairing may ask for a second code.
+3. Click the remote-shaped button in the playback row to expand the clickpad. The left column has **Back**, **TV**, and **Play/Pause**. Click the center to select or hold it to open a context menu in apps that support one.
 
-The first TV search makes up to three attempts after temporary failures or empty results, giving local network access time to become available. If no TV appears, check the network and permission settings, then click the scan button to try again.
+The menu bar icon opens and closes the panel. You can also reopen MenuRemote from Finder. Use **⋯ → Switch Apple TV…** to choose another device or **⋯ → Launch at Login** to start MenuRemote when you log in.
 
-## Pair & play
+## Playback and volume
 
-1. Click the remote icon in your menu bar and select your TV.
-2. Enter the four-digit code shown on the TV. A second code may be requested.
-3. Click the remote icon to expand the direction pad. Use **⋯** to switch TVs or enable **Launch at Login**.
+Artwork and seeking depend on the Apple TV app. The main Play/Pause button responds immediately and syncs its icon with the TV's reported state.
 
-Click the center button to select, or press and hold it to open the focused item's context menu in apps that support one.
+When your audio output reports a level and supports setting it, MenuRemote shows a volume slider. Click the speaker buttons to adjust the volume one step at a time when supported. If the slider is unavailable, MenuRemote shows **−** and **+** buttons when volume steps are supported or displays **Volume unavailable**. Controls refresh when the output changes. HDMI receivers that use CEC need HDMI volume control enabled on both Apple TV and the receiver.
 
-Use **⋯ → Check for Updates…** to look for a newer release and choose whether to install it. Updates preserve your pairing credentials. Automatic checks and installation are disabled.
-
-Open **⋯ → About MenuRemote** for the app version, release notes, update checks, and Bitcoin receiving address. Click the address to copy it.
-
-The text composer appears automatically when a search or other compatible text field is active on Apple TV, and disappears when you leave it. If MenuRemote's panel is closed, a quiet **Apple TV Keyboard** notification lets you click to open it and type. macOS asks for notification permission the first time; you can change it in System Settings. Notifications don't make sounds or open the panel automatically.
-
-Type or paste on your Mac, then press **Return** or the send arrow. Text is appended to the TV's existing text; it doesn't submit the TV's form. Use the eye button to hide what you're typing. Text entry requires a compatible TV field and the Companion connection. Drafts stay in memory and clear when you switch TVs; MenuRemote doesn't fetch the TV's field contents.
-
-MenuRemote remembers your TV's name between launches and refreshes it when reconnecting.
-
-Keyboard controls work while the panel is open and focused:
+Keyboard controls work while the panel has focus and you're outside the text composer.
 
 | Key | Action |
 | --- | --- |
@@ -74,23 +63,35 @@ Keyboard controls work while the panel is open and focused:
 | `[` / `]` | Skip back / forward 10 seconds |
 | Escape | Close panel |
 
-Volume controls adapt to the capabilities available through Apple TV: a slider when it reports a readable level and supports setting it, − / + buttons when only volume steps are available, or an unavailable indicator otherwise. Controls refresh when the output changes. The app does not adjust the volume to test support or invent a percentage for receivers without level feedback. Button support does not confirm a working CEC connection; compatible HDMI receivers still need HDMI volume control enabled on Apple TV and the receiver.
+## Type on Apple TV
 
-Artwork and seeking depend on the TV app and audio output.
+When a compatible text field is active on Apple TV, MenuRemote shows a text composer. If the panel is closed and notifications are allowed, click the quiet **Apple TV Keyboard** notification to open it. Text entry uses Apple TV's Companion connection.
+
+Type or paste on your Mac, then press **Return** or click the send arrow. MenuRemote appends your text to the active field and shows **Sent to Apple TV** when it succeeds. Submit the form separately on the TV. Use the eye button to hide what you're typing. The composer shows your Mac draft, which stays in memory and clears when you switch TVs.
+
+## Updates
+
+Choose **⋯ → Check for Updates…** to look for a newer release and approve installation. Checks and installs are manual, and updates preserve your pairing credentials. During startup, discovery, pairing, and connection errors, **Check for Updates…** and **Quit** are at the bottom of the panel. You can check for updates without a TV connection.
+
+Open **⋯ → About MenuRemote** for the installed version, release notes, update checks, and the option to copy the Bitcoin receiving address. See the [changelog](CHANGELOG.md) for release history.
 
 ## Troubleshooting
 
-- **No TV found?** Check the local network connection and allow MenuRemote under **System Settings → Privacy & Security → Local Network**, if listed. Try scanning again.
-- **TV missing from the list?** Wake your Apple TV and scan again. The picker shows identified Apple TV hardware and filters out other receivers. New Apple TV model identifiers remain discoverable. Hardware generations, reported software versions, and IP addresses appear below each TV's name; hover for details and the software build.
+- **No TV found?** The first scan tries up to three times. Check the local network connection and allow MenuRemote under **System Settings → Privacy & Security → Local Network**, if listed. Wake the TV and use the scan button to try again.
+- **Several TVs in the list?** The picker shows Apple TV hardware with its generation, reported software version, and IP address when available. Hover over a TV for details and the software build.
 - **Helper missing or damaged?** Download and unzip a fresh copy of MenuRemote, then replace the app in `/Applications`. Pairing credentials are stored separately.
-- **Connection lost?** Use **⋯ → Reconnect**. Logs: `~/Library/Logs/MenuRemote.log`. Button presses include the key, tap/hold action, protocol, and whether sending completed.
+- **Connection lost?** MenuRemote retries and uses a second Bonjour discovery method if the usual scan misses your saved TV. To retry immediately, click **Retry** in the connection banner or choose **⋯ → Reconnect**. Remote command entries in `~/Library/Logs/MenuRemote.log` include the key, tap or hold action, protocol, and whether sending completed.
 
-Pairing credentials stay in `~/Library/Application Support/MenuRemote/`. Keep `pyatv.conf` private. Updates preserve this file. Older versions' `venv` folders are no longer used; the bundled helper updates with the app.
+Pairing credentials stay in `~/Library/Application Support/MenuRemote/`. Keep `pyatv.conf` private.
 
 ## Contributing
 
-Small PRs welcome. Run `./build.sh` before submitting. For bugs, [open an issue](https://github.com/nickkjolsing/menuremote/issues) with your macOS/tvOS versions, steps to reproduce, and relevant redacted logs.
+Small PRs welcome. Run `./build.sh` before submitting. Include your macOS and tvOS versions, steps to reproduce, and relevant redacted logs when you [report a bug](https://github.com/nickkjolsing/menuremote/issues).
 
-Use Conventional Commit PR titles: `fix:` for patches, `feat:` for features, `feat!:` for breaking changes. See [Releasing](docs/RELEASING.md) for the automated release process.
+When changing user-facing behavior, update the corresponding README section in the same PR. On macOS, run `bash scripts/render_readme.sh` to regenerate the banner from the current SwiftUI views and sample data. It works without a paired TV. Commit the resulting `docs/images/menuremote.png`.
+
+CI renders a fresh banner and offers it in the **readme-preview** artifact. The check uses a fingerprint of the relevant sources embedded in the checked-in PNG so it works across macOS versions. If the check flags a stale banner, regenerate it locally or commit the image from the artifact.
+
+Use Conventional Commit PR titles such as `fix:` for patches, `feat:` for features, and `feat!:` for breaking changes. The release process is documented in [Releasing](docs/RELEASING.md).
 
 [MIT licensed](LICENSE). Built with SwiftUI and [pyatv](https://github.com/postlund/pyatv). Not affiliated with Apple.
