@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.1](https://github.com/nickkjolsing/menuremote/compare/v1.5.0...v1.5.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* recover when Apple TV discovery misses the saved device ([be5692d](https://github.com/nickkjolsing/menuremote/commit/be5692d50198de7df129192ae9221c4966bbd2d8))
+
 ## [1.5.0](https://github.com/nickkjolsing/menuremote/compare/v1.4.1...v1.5.0) (2026-12-04)
 
 
