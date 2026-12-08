@@ -677,30 +677,32 @@ class Bridge(PushListener, DeviceListener, PowerListener, AudioListener, Keyboar
             await self.remote_button(key)
 
     async def remote_button(self, key, *, device_id=None, **kwargs):
+        atv = self.require_atv()
         # Commands arrive concurrently. Keep button events in order and prevent
-        # overlapping protocol takeovers, including a tap during a held Select.
+        # overlapping protocol takeovers, including taps queued during a hold.
         async with self.remote_commands:
-            atv = self.require_atv()
+            if atv is not self.atv:
+                raise exceptions.ConnectionFailedError("The selected Apple TV changed. Please try again.")
             if key in ("volume_up", "volume_down"):
                 if device_id != self.target_id:
                     raise exceptions.ConnectionFailedError("The selected Apple TV changed. Please try again.")
                 capability = "up_available" if key == "volume_up" else "down_available"
                 if not self.volume_state()[capability]:
                     raise exceptions.NotSupportedError("Volume control isn't available on this Apple TV.")
-            # Send the same physical Select for center clicks and Return.
-            # The physical Play/Pause also handles variable-speed playback,
-            # which MRP's emulated toggle silently ignores in the Seeking state.
-            # Older TVs without Companion retain pyatv's normal protocol fallback.
-            release = atv.takeover(Protocol.Companion, RemoteControl) if key in (
-                "select", "play_pause", "volume_up", "volume_down"
-            ) else None
-            action = kwargs.get("action", InputAction.SingleTap).name
-            protocol = atv.remote_control.main_protocol
-            LOG.info("sending button=%s action=%s protocol=%s", key, action,
-                     protocol.name if protocol else "unknown")
+            action = kwargs.get("action", InputAction.SingleTap)
+            # Prefer physical button events for holds and for controls that
+            # need Companion for taps, such as Play/Pause at variable speeds.
+            use_companion = action == InputAction.Hold or key in ("select", "play_pause", "volume_up", "volume_down")
+            release = atv.takeover(Protocol.Companion, RemoteControl) if use_companion else None
             try:
+                protocol = atv.remote_control.main_protocol
+                # DMAP treats a hold as a tap on older Apple TVs.
+                if action == InputAction.Hold and protocol == Protocol.DMAP:
+                    raise exceptions.NotSupportedError("Press and hold isn't available on this Apple TV.")
+                LOG.info("sending button=%s action=%s protocol=%s", key, action.name,
+                         protocol.name if protocol else "unknown")
                 await getattr(atv.remote_control, key)(**kwargs)
-                LOG.info("sent button=%s action=%s", key, action)
+                LOG.info("sent button=%s action=%s", key, action.name)
             finally:
                 if release:
                     release()

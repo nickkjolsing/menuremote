@@ -10,7 +10,10 @@ private enum GlowTiming {
 
 /// Siri Remote style click pad plus Back / TV / Play-Pause buttons.
 struct DPadView: View {
-    @EnvironmentObject var model: RemoteModel
+    let isConnected: Bool
+    let onPress: (String, Bool) -> Void
+    let onPlayPause: () -> Void
+
     @State private var flash: Flash?
 
     private enum Control: String {
@@ -25,17 +28,17 @@ struct DPadView: View {
     var body: some View {
         HStack(spacing: 22) {
             VStack(spacing: 0) {
-                RailButton(systemName: "chevron.backward", label: "Back", isFlashing: flash?.control == .menu) {
+                railButton("chevron.backward", label: "Back", control: .menu) {
                     press(.menu)
                 }
                 railDivider
-                RailButton(systemName: "tv", label: "TV", isFlashing: flash?.control == .home) {
-                    press(.home)
+                holdButton(.home, mark: .icon, label: "TV", help: "TV (H). Hold for Control Center.") {
+                    railIcon("tv")
                 }
                 railDivider
-                RailButton(systemName: "playpause.fill", label: "Play/Pause", isFlashing: flash?.control == .playPause) {
+                railButton("playpause.fill", label: "Play/Pause", control: .playPause) {
                     flash = Flash(control: .playPause)
-                    model.playPause()
+                    onPlayPause()
                 }
             }
             .background(Capsule().fill(.primary.opacity(0.055)))
@@ -44,8 +47,8 @@ struct DPadView: View {
             .contentShape(Capsule())
             pad
         }
-        .disabled(!model.isConnected)
-        .opacity(model.isConnected ? 1 : 0.4)
+        .disabled(!isConnected)
+        .opacity(isConnected ? 1 : 0.4)
         .padding(.vertical, 4)
         .task(id: flash) { [flash] in
             guard let flash else { return }
@@ -75,101 +78,123 @@ struct DPadView: View {
                 direction(.right)
             }
             .padding(2)
-            Button { press(.select) } label: {
+            holdButton(.select, mark: .select, label: "Select", help: "Select (Return). Hold for the context menu.") {
                 Circle().fill(LinearGradient(colors: [.primary.opacity(0.14), .primary.opacity(0.09)],
                                              startPoint: .top, endPoint: .bottom))
-                    .frame(width: 52, height: 52)
                     .overlay(Circle().strokeBorder(.primary.opacity(0.15), lineWidth: 0.7))
-                    .contentShape(Circle())
             }
-            .buttonStyle(SelectButtonStyle(
-                isFlashing: flash?.control == .select,
-                onHold: { model.press(Control.select.rawValue, hold: true) },
-                onHoldRelease: { flash = Flash(control: .select) }
-            ))
-            .accessibilityLabel("Select")
-            .help("Select (Return); press and hold for the context menu")
         }
         .frame(width: 144, height: 144)
     }
 
     private func direction(_ control: Control) -> some View {
-        Button { press(control) } label: {
-            Circle()
-                .frame(width: 4, height: 4)
-                .frame(width: 36, height: 36)
-                .contentShape(Rectangle())
+        let label = control.rawValue.capitalized
+        return holdButton(control, mark: .dot, label: label, help: "\(label) (arrow key). Supports press and hold.") {
+            Circle().frame(width: 4, height: 4)
         }
-        .buttonStyle(DotGlowButtonStyle(mark: .dot, isFlashing: flash?.control == control))
-        .accessibilityLabel(control.rawValue.capitalized)
-        .help("\(control.rawValue.capitalized) (arrow key)")
+    }
+
+    private func holdButton<Label: View>(
+        _ control: Control, mark: RemoteButtonMark, label: String, help: String, @ViewBuilder content: () -> Label
+    ) -> some View {
+        Button { press(control) } label: { content() }
+            .buttonStyle(RemoteHoldButtonStyle(
+                mark: mark,
+                isFlashing: flash?.control == control,
+                onHold: { onPress(control.rawValue, true) },
+                onHoldRelease: { flash = Flash(control: control) }
+            ))
+            .accessibilityLabel(label)
+            .help(help)
+    }
+
+    private func railButton(_ symbol: String, label: String, control: Control, action: @escaping () -> Void) -> some View {
+        Button(action: action) { railIcon(symbol) }
+            .buttonStyle(RailButtonStyle(isFlashing: flash?.control == control))
+            .accessibilityLabel(label)
+            .help(label)
+    }
+
+    private func railIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 15, weight: .medium))
     }
 
     private func press(_ control: Control) {
         flash = Flash(control: control)
-        model.press(control.rawValue)
+        onPress(control.rawValue, false)
+    }
+}
+
+private enum RemoteButtonMark {
+    case select, dot, icon
+
+    var size: CGSize {
+        switch self {
+        case .select: CGSize(width: 52, height: 52)
+        case .dot: CGSize(width: 36, height: 36)
+        case .icon: CGSize(width: 44, height: 46)
+        }
+    }
+
+    var hitShape: AnyShape {
+        self == .select ? AnyShape(Circle()) : AnyShape(Rectangle())
+    }
+
+    func contains(_ point: CGPoint) -> Bool {
+        hitShape.path(in: CGRect(origin: .zero, size: size)).contains(point)
     }
 }
 
 /// Track the mouse press directly: on macOS, an exclusive long-press/tap
 /// gesture can swallow a short click when the long press fails on mouse-up.
-struct SelectButtonStyle: PrimitiveButtonStyle {
+private struct RemoteHoldButtonStyle: PrimitiveButtonStyle {
+    var mark: RemoteButtonMark
     var isFlashing: Bool
     var onHold: () -> Void
     var onHoldRelease: () -> Void
 
     func makeBody(configuration: Configuration) -> some View {
-        SelectButtonBody(configuration: configuration, isFlashing: isFlashing,
-                         onHold: onHold, onHoldRelease: onHoldRelease)
+        HoldButtonBody(configuration: configuration, style: self)
     }
 
-    private struct SelectButtonBody: View {
+    private struct HoldButtonBody: View {
         let configuration: PrimitiveButtonStyleConfiguration
-        let isFlashing: Bool
-        let onHold: () -> Void
-        let onHoldRelease: () -> Void
+        let style: RemoteHoldButtonStyle
         @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @GestureState private var isPressed = false
         @State private var holdTask: Task<Void, Never>?
         @State private var didHold = false
         @State private var pointerInside = false
 
         var body: some View {
-            let isGlowing = isEnabled && ((isPressed && pointerInside) || isFlashing)
+            let isGlowing = isEnabled && ((isPressed && pointerInside) || style.isFlashing)
             configuration.label
-                .overlay {
-                    Circle()
-                        .fill(RadialGradient(colors: [.primary.opacity(0.24), .primary.opacity(0.04)],
-                                             center: .center, startRadius: 0, endRadius: 26))
-                        .overlay { Circle().strokeBorder(.primary.opacity(0.28), lineWidth: 0.7) }
-                        .shadow(color: .primary.opacity(0.16), radius: 5)
-                        .opacity(isGlowing ? 1 : 0)
-                        .allowsHitTesting(false)
-                }
-                .animation(reduceMotion ? nil : GlowTiming.animation(isGlowing: isGlowing), value: isGlowing)
+                .modifier(RemoteButtonAppearance(mark: style.mark, isGlowing: isGlowing))
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .updating($isPressed) { _, pressed, _ in pressed = true }
                         .onChanged { value in
                             guard isEnabled else { return }
-                            pointerInside = contains(value.location)
-                            if holdTask == nil {
+                            pointerInside = style.mark.contains(value.location)
+                            if !pointerInside {
+                                holdTask?.cancel()
+                                holdTask = nil
+                            } else if !didHold && holdTask == nil {
                                 holdTask = Task { @MainActor in
                                     do { try await Task.sleep(for: .milliseconds(500)) }
                                     catch { return }
-                                    guard isEnabled && pointerInside else { return }
+                                    guard !Task.isCancelled else { return }
                                     didHold = true
-                                    onHold()
+                                    style.onHold()
                                 }
                             }
                         }
                         .onEnded { value in
-                            let shouldActivate = isEnabled && contains(value.location)
+                            let shouldActivate = isEnabled && style.mark.contains(value.location)
                             let held = didHold
                             cancelPress()
                             guard shouldActivate else { return }
-                            if held { onHoldRelease() }
+                            if held { style.onHoldRelease() }
                             else { configuration.trigger() }
                         }
                 )
@@ -183,13 +208,9 @@ struct SelectButtonStyle: PrimitiveButtonStyle {
                 .accessibilityAction { if isEnabled { configuration.trigger() } }
                 .accessibilityAction(named: "Press and Hold") {
                     guard isEnabled else { return }
-                    onHold()
-                    onHoldRelease()
+                    style.onHold()
+                    style.onHoldRelease()
                 }
-        }
-
-        private func contains(_ point: CGPoint) -> Bool {
-            hypot(point.x - 26, point.y - 26) <= 26
         }
 
         private func cancelPress() {
@@ -201,38 +222,47 @@ struct SelectButtonStyle: PrimitiveButtonStyle {
     }
 }
 
-private struct RailButton: View {
-    var systemName: String
-    var label: String
-    var isFlashing: Bool
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 15, weight: .medium))
-                .frame(width: 44, height: 46)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(DotGlowButtonStyle(mark: .icon, isFlashing: isFlashing))
-        .accessibilityLabel(label)
-        .help(label)
-    }
-}
-
-private struct DotGlowButtonStyle: ButtonStyle {
-    enum Mark { case dot, icon }
-
-    var mark: Mark
+private struct RailButtonStyle: ButtonStyle {
     var isFlashing: Bool
 
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
-        let isGlowing = isEnabled && (configuration.isPressed || isFlashing)
-        let haloRadius: CGFloat = mark == .dot ? 13 : 19
         configuration.label
+            .modifier(RemoteButtonAppearance(mark: .icon, isGlowing: isEnabled && (configuration.isPressed || isFlashing)))
+    }
+}
+
+private struct RemoteButtonAppearance: ViewModifier {
+    var mark: RemoteButtonMark
+    var isGlowing: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let label = content.frame(width: mark.size.width, height: mark.size.height)
+        Group {
+            if mark == .select {
+                label.overlay {
+                    Circle()
+                        .fill(RadialGradient(colors: [.primary.opacity(0.24), .primary.opacity(0.04)],
+                                             center: .center, startRadius: 0, endRadius: mark.size.width / 2))
+                        .overlay { Circle().strokeBorder(.primary.opacity(0.28), lineWidth: 0.7) }
+                        .shadow(color: .primary.opacity(0.16), radius: 5)
+                        .opacity(isGlowing ? 1 : 0)
+                        .allowsHitTesting(false)
+                }
+            } else {
+                dotOrIcon(label)
+            }
+        }
+        .contentShape(mark.hitShape)
+        .animation(reduceMotion ? nil : GlowTiming.animation(isGlowing: isGlowing), value: isGlowing)
+    }
+
+    private func dotOrIcon(_ label: some View) -> some View {
+        let haloRadius: CGFloat = mark == .dot ? 13 : 19
+        return label
             .foregroundStyle(.primary.opacity(isGlowing ? 1 : (mark == .dot ? 0.65 : 0.85)))
             .shadow(color: .primary.opacity(isGlowing ? 0.38 : 0), radius: mark == .dot ? 2.5 : 3.5)
             .scaleEffect(!reduceMotion && isGlowing ? (mark == .dot ? 1.2 : 1.04) : 1)
@@ -247,7 +277,5 @@ private struct DotGlowButtonStyle: ButtonStyle {
                     .opacity(isGlowing ? 1 : 0)
                     .allowsHitTesting(false)
             }
-            .contentShape(Rectangle())
-            .animation(reduceMotion ? nil : GlowTiming.animation(isGlowing: isGlowing), value: isGlowing)
     }
 }
