@@ -26,7 +26,7 @@ enum TextEntryViewTests {
     }
 
     static func runChecks() async {
-        await checkSelectButton()
+        await checkRemoteButtons()
         await checkVolumeButtons()
         await checkAppActions()
         let suite = "MenuRemote.TextEntryTests.\(UUID().uuidString)"
@@ -202,16 +202,14 @@ enum TextEntryViewTests {
         print("Native volume checks passed: up/down actions and unavailable direction")
     }
 
-    static func checkSelectButton() async {
-        var taps = 0, holds = 0
-        let hosting = NSHostingView(rootView:
-            Button { taps += 1 } label: {
-                Circle().fill(.gray).frame(width: 52, height: 52).contentShape(Circle())
-            }
-            .buttonStyle(SelectButtonStyle(isFlashing: false, onHold: { holds += 1 }, onHoldRelease: {}))
-            .frame(width: 100, height: 100)
-        )
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+    static func checkRemoteButtons() async {
+        var presses: [(key: String, hold: Bool)] = []
+        func remote(connected: Bool) -> some View {
+            DPadView(isConnected: connected, onPress: { presses.append(($0, $1)) }, onPlayPause: {})
+                .frame(width: 260, height: 190)
+        }
+        let hosting = NSHostingView(rootView: remote(connected: true))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 190),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = hosting
@@ -219,41 +217,64 @@ enum TextEntryViewTests {
         NSApp.activate(ignoringOtherApps: true)
         await settle()
 
-        func mouse(_ type: NSEvent.EventType, at point: NSPoint = NSPoint(x: 50, y: 50)) {
+        func mouse(_ type: NSEvent.EventType, at point: NSPoint) {
             window.sendEvent(NSEvent.mouseEvent(with: type, location: point,
                 modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                 clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!)
         }
 
-        mouse(.leftMouseDown)
-        try? await Task.sleep(for: .milliseconds(50))
-        mouse(.leftMouseUp)
-        await settle()
-        precondition(taps == 1 && holds == 0,
-                     "Center click did not send exactly one Select: taps=\(taps), holds=\(holds)")
+        let center = NSPoint(x: 163, y: 95)
+        let tv = NSPoint(x: 47, y: 95)
+        let controls = [
+            ("select", center), ("home", tv),
+            ("up", NSPoint(x: 163, y: 147)), ("down", NSPoint(x: 163, y: 43)),
+            ("left", NSPoint(x: 111, y: 95)), ("right", NSPoint(x: 215, y: 95)),
+        ]
+        for (key, point) in controls {
+            presses.removeAll()
+            mouse(.leftMouseDown, at: point)
+            try? await Task.sleep(for: .milliseconds(50))
+            mouse(.leftMouseUp, at: point)
+            await settle()
+            precondition(presses.count == 1 && presses.last?.key == key && presses.last?.hold == false,
+                         "Click did not send one \(key) tap: \(presses)")
 
-        mouse(.leftMouseDown)
+            mouse(.leftMouseDown, at: point)
+            try? await Task.sleep(for: .milliseconds(650))
+            precondition(presses.count == 2 && presses.last?.key == key && presses.last?.hold == true,
+                         "Hold did not send one \(key) hold before mouse-up: \(presses)")
+            mouse(.leftMouseUp, at: point)
+            await settle()
+            precondition(presses.count == 2, "Releasing \(key) sent an extra command: \(presses)")
+        }
+
+        presses.removeAll()
+        mouse(.leftMouseDown, at: center)
+        try? await Task.sleep(for: .milliseconds(50))
+        mouse(.leftMouseUp, at: center)
+        await settle()
+        precondition(presses.count == 1 && presses.last?.key == "select" && presses.last?.hold == false,
+                     "Select click stopped working after a hold")
+
+        presses.removeAll()
+        let outside = NSPoint(x: 250, y: 175)
+        mouse(.leftMouseDown, at: center)
+        try? await Task.sleep(for: .milliseconds(50))
+        mouse(.leftMouseDragged, at: outside)
         try? await Task.sleep(for: .milliseconds(650))
-        mouse(.leftMouseUp)
+        mouse(.leftMouseUp, at: outside)
         await settle()
-        precondition(taps == 1 && holds == 1,
-                     "Center hold sent a tap or failed: taps=\(taps), holds=\(holds)")
+        precondition(presses.isEmpty, "Dragging outside Select sent a command: \(presses)")
 
-        mouse(.leftMouseDown)
+        mouse(.leftMouseDown, at: tv)
         try? await Task.sleep(for: .milliseconds(50))
-        mouse(.leftMouseUp)
-        await settle()
-        precondition(taps == 2 && holds == 1, "Center click stopped working after a hold")
-
-        mouse(.leftMouseDown)
-        try? await Task.sleep(for: .milliseconds(50))
-        mouse(.leftMouseDragged, at: NSPoint(x: 95, y: 95))
+        hosting.rootView = remote(connected: false)
         try? await Task.sleep(for: .milliseconds(650))
-        mouse(.leftMouseUp, at: NSPoint(x: 95, y: 95))
+        mouse(.leftMouseUp, at: tv)
         await settle()
-        precondition(taps == 2 && holds == 1, "Dragging outside the center sent a command")
+        precondition(presses.isEmpty, "Disconnecting during a pending hold sent a command: \(presses)")
         window.close()
-        print("Native center-button checks passed: click, hold without extra tap, click after hold, drag cancellation")
+        print("Native remote checks passed for taps, holds, drag cancellation, and disconnects")
     }
 }

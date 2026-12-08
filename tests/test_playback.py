@@ -10,6 +10,7 @@ from pyatv.core.facade import FacadeAppleTV
 from pyatv.interface import Playing
 from pyatv.protocols.companion import CompanionRemoteControl
 from pyatv.protocols.companion.api import HidCommand
+from pyatv.protocols.dmap import DmapRemoteControl
 from pyatv.protocols.mrp import MrpRemoteControl, protobuf
 from pyatv.settings import Settings
 
@@ -133,20 +134,19 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
-    async def test_center_button_tap_and_hold_fall_back_to_mrp(self):
+    async def test_remote_holds_fall_back_to_mrp(self):
         self.atv = FacadeAppleTV(device(), self.session, CoreStateDispatcher(), Settings())
         self.bridge.atv = self.atv
         self.atv.remote_control.register(self.mrp, Protocol.MRP)
         with patch("pyatv.protocols.mrp._send_hid_key", new=AsyncMock()) as send_key:
-            await self.bridge.cmd_key({"key": "select"})
-            await self.bridge.cmd_key({"key": "select", "hold": True})
-        self.assertEqual(send_key.await_args_list, [
-            call(self.mrp.protocol, "select", InputAction.SingleTap),
-            call(self.mrp.protocol, "select", InputAction.Hold),
-        ])
+            for key in ("select", "home", "up", "down", "left", "right"):
+                with self.subTest(key=key):
+                    send_key.reset_mock()
+                    await self.bridge.cmd_key({"key": key, "hold": True})
+                    send_key.assert_awaited_once_with(self.mrp.protocol, key, InputAction.Hold)
         self.api.hid_command.assert_not_awaited()
 
-    async def test_center_button_hold_sends_one_companion_press_and_release(self):
+    async def test_remote_holds_send_one_companion_press_and_release(self):
         # Exercise pyatv's real hold implementation when both protocols exist.
         events = []
         self.api.hid_command.side_effect = lambda down, key: events.append((down, key))
@@ -154,15 +154,39 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         async def sleep(delay):
             events.append(("wait", delay))
 
-        with patch("pyatv.protocols.companion.asyncio.sleep", side_effect=sleep):
-            await self.bridge.cmd_key({"key": "select", "hold": True})
-        self.assertEqual(events, [
-            (True, HidCommand.Select), ("wait", 1), (False, HidCommand.Select),
-        ])
+        for button in (HidCommand.Select, HidCommand.Home, HidCommand.Up, HidCommand.Down, HidCommand.Left, HidCommand.Right):
+            with self.subTest(button=button), patch("pyatv.protocols.companion.asyncio.sleep", side_effect=sleep):
+                events.clear()
+                await self.bridge.cmd_key({"key": button.name.lower(), "hold": True})
+                self.assertEqual(events, [(True, button), ("wait", 1), (False, button)])
+                self.assertEqual(self.atv.remote_control.main_protocol, Protocol.MRP)
 
         events.clear()
         await self.bridge.cmd_key({"key": "select", "hold": False})
         self.assertEqual(events, [(True, HidCommand.Select), (False, HidCommand.Select)])
+
+    async def test_legacy_remote_hold_is_not_sent_as_a_tap(self):
+        self.atv = FacadeAppleTV(device(), self.session, CoreStateDispatcher(), Settings())
+        self.bridge.atv = self.atv
+        legacy = Mock(controlprompt_cmd=AsyncMock())
+        self.atv.remote_control.register(DmapRemoteControl(legacy), Protocol.DMAP)
+        with self.assertRaisesRegex(bridge.exceptions.NotSupportedError, "Press and hold"):
+            await self.bridge.cmd_key({"key": "select", "hold": True})
+        legacy.controlprompt_cmd.assert_not_awaited()
+        await self.bridge.cmd_key({"key": "select"})
+        legacy.controlprompt_cmd.assert_awaited_once_with("select")
+
+    async def test_queued_hold_cannot_send_to_a_replacement_tv(self):
+        replacement = FacadeAppleTV(device(), self.session, CoreStateDispatcher(), Settings())
+        replacement.remote_control.register(self.companion, Protocol.Companion)
+        async with self.bridge.remote_commands:
+            hold = asyncio.create_task(self.bridge.cmd_key({"key": "home", "hold": True}))
+            self.addAsyncCleanup(self.cancel_task, hold)
+            await asyncio.sleep(0)
+            self.bridge.atv = replacement
+        with self.assertRaisesRegex(bridge.exceptions.ConnectionFailedError, "Apple TV changed"):
+            await asyncio.wait_for(hold, timeout=1)
+        self.api.hid_command.assert_not_awaited()
 
     async def test_companion_only_tv_can_select(self):
         self.atv = FacadeAppleTV(device(), self.session, CoreStateDispatcher(), Settings())

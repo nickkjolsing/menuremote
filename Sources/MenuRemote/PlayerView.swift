@@ -29,7 +29,7 @@ struct PlayerView: View {
             }
             if showRemote {
                 Divider().opacity(0.5)
-                DPadView()
+                DPadView(isConnected: connected, onPress: model.press, onPlayPause: model.playPause)
             }
             if let error = model.lastError {
                 Text(error).font(.caption).foregroundStyle(.red)
