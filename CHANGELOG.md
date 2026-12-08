@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/nickkjolsing/menuremote/compare/v1.5.1...v1.6.0) (2026-12-08)
+
+
+### Features
+
+* support holding more remote buttons ([c462d61](https://github.com/nickkjolsing/menuremote/commit/c462d612ae34e30c554ecc1a452e3382a7107a05))
+
 ## [1.5.1](https://github.com/nickkjolsing/menuremote/compare/v1.5.0...v1.5.1) (2026-12-05)
 
 
