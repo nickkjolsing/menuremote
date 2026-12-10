@@ -43,7 +43,7 @@ cd menuremote
 
 1. Open MenuRemote and allow local network access if macOS asks. The panel opens automatically when you have no saved TV.
 2. Select your Apple TV and enter the four-digit code shown on the TV. Pairing may ask for a second code.
-3. Click the remote-shaped button in the playback row to expand the clickpad. The left column has **Back**, **TV**, and **Play/Pause**.
+3. Click the remote-shaped button in the playback row to expand the clickpad. **Back** is at the upper left and **TV** is at the upper right.
 
 Click and hold **Select** to open a context menu where available, or **TV** to open Control Center. You can hold any of the four directions. The effect depends on the app you're using on Apple TV.
 

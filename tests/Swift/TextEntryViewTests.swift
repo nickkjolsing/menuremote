@@ -205,7 +205,7 @@ enum TextEntryViewTests {
     static func checkRemoteButtons() async {
         var presses: [(key: String, hold: Bool)] = []
         func remote(connected: Bool) -> some View {
-            DPadView(isConnected: connected, onPress: { presses.append(($0, $1)) }, onPlayPause: {})
+            DPadView(isConnected: connected, onPress: { presses.append(($0, $1)) })
                 .frame(width: 260, height: 190)
         }
         let hosting = NSHostingView(rootView: remote(connected: true))
@@ -224,12 +224,20 @@ enum TextEntryViewTests {
                 clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!)
         }
 
-        let center = NSPoint(x: 163, y: 95)
-        let tv = NSPoint(x: 47, y: 95)
+        let center = NSPoint(x: 130, y: 95)
+        let back = NSPoint(x: 63, y: 151)
+        let tv = NSPoint(x: 197, y: 151)
+        mouse(.leftMouseDown, at: back)
+        try? await Task.sleep(for: .milliseconds(50))
+        mouse(.leftMouseUp, at: back)
+        await settle()
+        precondition(presses.count == 1 && presses.last?.key == "menu" && presses.last?.hold == false,
+                     "Clicking the Back pill outside the icon did not send one menu tap: \(presses)")
+
         let controls = [
             ("select", center), ("home", tv),
-            ("up", NSPoint(x: 163, y: 147)), ("down", NSPoint(x: 163, y: 43)),
-            ("left", NSPoint(x: 111, y: 95)), ("right", NSPoint(x: 215, y: 95)),
+            ("up", NSPoint(x: 130, y: 147)), ("down", NSPoint(x: 130, y: 43)),
+            ("left", NSPoint(x: 78, y: 95)), ("right", NSPoint(x: 182, y: 95)),
         ]
         for (key, point) in controls {
             presses.removeAll()

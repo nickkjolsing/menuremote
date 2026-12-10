@@ -164,8 +164,8 @@ private enum RenderRemote {
         NSApp.setActivationPolicy(.prohibited)
         let output = URL(fileURLWithPath: "build/info-previews", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let current = ImageRenderer(content: DPadView(isConnected: true, onPress: { _, _ in }, onPlayPause: {})
-            .padding(24).frame(width: 340, height: 200)
+        let current = ImageRenderer(content: DPadView(isConnected: true, onPress: { _, _ in })
+            .padding(.horizontal, 16).frame(width: 340, height: 200)
             .background(Color(white: 0.145)).environment(\.colorScheme, .dark))
         current.scale = 3
         try save(current.nsImage!, to: output.appendingPathComponent("remote-current.png"))
