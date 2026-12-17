@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/nickkjolsing/menuremote/compare/v1.7.0...v1.8.0) (2026-12-17)
+
+
+### Features
+
+* add a Settings window with optional media key control ([#22](https://github.com/nickkjolsing/menuremote/issues/22)) ([96e45d4](https://github.com/nickkjolsing/menuremote/commit/96e45d4a989c108241693ac80afd80716ec2bbdc))
+
 ## [1.7.0](https://github.com/nickkjolsing/menuremote/compare/v1.6.0...v1.7.0) (2026-12-10)
 
 
