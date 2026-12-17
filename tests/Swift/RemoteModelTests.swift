@@ -318,6 +318,23 @@ enum RemoteModelTests {
         }
     }
 
+    static func testMediaKeyEventsDecodeOnlyKnownKeys() {
+        func event(_ code: Int, state: Int, repeating: Bool = false) -> Int {
+            code << 16 | state << 8 | (repeating ? 1 : 0)
+        }
+        let play = MediaKey.decode(data1: event(16, state: 0x0A))
+        precondition(play?.key == .playPause && play?.isDown == true && play?.isRepeat == false)
+        let release = MediaKey.decode(data1: event(16, state: 0x0B))
+        precondition(release?.key == .playPause && release?.isDown == false)
+        precondition(MediaKey.decode(data1: event(19, state: 0x0A))?.key == .next)
+        precondition(MediaKey.decode(data1: event(20, state: 0x0A))?.key == .previous)
+        let volume = MediaKey.decode(data1: event(0, state: 0x0A, repeating: true))
+        precondition(volume?.key == .volumeUp && volume?.isRepeat == true)
+        precondition(MediaKey.decode(data1: event(7, state: 0x0A)) == nil, "Mute has no Apple TV equivalent")
+        precondition(MediaKey.decode(data1: event(2, state: 0x0A)) == nil, "Brightness keys must pass through")
+        precondition(MediaKey.decode(data1: event(16, state: 0x00)) == nil)
+    }
+
     static func main() async {
         testOldConnectionEventsDoNotDismissDevicePicker()
         testOldConnectionDoesNotCancelReplacementPairing()
@@ -334,6 +351,7 @@ enum RemoteModelTests {
         testTextEntryFollowsTVFocusAndStopsWhenConnectionIsLost()
         testVolumeControlsFollowCapabilitiesAndNeverInventALevel()
         testVolumeResetsOnDisconnectAndIgnoresOldDeviceUpdates()
-        print("All 15 remote model tests passed")
+        testMediaKeyEventsDecodeOnlyKnownKeys()
+        print("All 16 remote model tests passed")
     }
 }

@@ -548,17 +548,11 @@ struct ScrubBar: View {
 
 struct SettingsMenu: View {
     @EnvironmentObject var model: RemoteModel
-    @Environment(\.showAbout) private var showAbout
+    @Environment(\.showSettings) private var showSettings
 
     var body: some View {
         Menu {
-            Button("About MenuRemote", action: showAbout)
-            CheckForUpdatesButton()
-            Divider()
-            Toggle("Launch at Login", isOn: Binding(
-                get: { model.launchAtLogin },
-                set: { model.setLaunchAtLogin($0) }
-            ))
+            Button("Settings…", action: showSettings).keyboardShortcut(",")
             Divider()
             Button("Reconnect") { model.reconnect() }
             Button("Switch Apple TV…") { model.showDevicePicker() }

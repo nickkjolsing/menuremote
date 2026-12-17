@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject var model: RemoteModel
-    @EnvironmentObject private var updater: AppUpdater
+    @Environment(\.showSettings) private var showSettings
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,11 +25,7 @@ struct ContentView: View {
                 }
             }
             if !model.isConnected || model.pairing != nil {
-                AppActionsBar(
-                    canCheckForUpdates: updater.canCheckForUpdates,
-                    checkForUpdates: updater.checkForUpdates,
-                    quit: model.quit
-                )
+                AppActionsBar(openSettings: showSettings, quit: model.quit)
             }
         }
         .frame(width: 340)
@@ -38,19 +34,17 @@ struct ContentView: View {
 
 /// App actions stay available independently of helper setup, scanning, or pairing.
 struct AppActionsBar: View {
-    var canCheckForUpdates: Bool
-    var checkForUpdates: () -> Void
+    var openSettings: () -> Void
     var quit: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             Divider().opacity(0.5)
             HStack(spacing: 12) {
-                Button(action: checkForUpdates) {
-                    Label("Check for Updates…", systemImage: "arrow.triangle.2.circlepath")
+                Button(action: openSettings) {
+                    Label("Settings…", systemImage: "gearshape")
                 }
-                .disabled(!canCheckForUpdates)
-                .help("Update MenuRemote without connecting to an Apple TV")
+                .help("Updates and preferences, available without an Apple TV")
                 Spacer(minLength: 8)
                 Button("Quit", action: quit)
                     .keyboardShortcut("q")

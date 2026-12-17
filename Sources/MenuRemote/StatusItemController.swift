@@ -8,6 +8,7 @@ import SwiftUI
 final class StatusItemController: NSObject, NSApplicationDelegate {
     private let model = RemoteModel()
     private let updater = AppUpdater()
+    private let mediaKeys = MediaKeyMonitor()
     private var statusItem: NSStatusItem!
     private var panel: RemotePanel!
     private var hostingView: SizeReportingHostingView!
@@ -25,14 +26,8 @@ final class StatusItemController: NSObject, NSApplicationDelegate {
         ProcessInfo.processInfo.disableAutomaticTermination("Menu bar app stays running")
 
         hostingView = SizeReportingHostingView(rootView: AnyView(
-            PanelContent().environmentObject(model).environmentObject(updater)
-                .environment(\.showAbout) { [weak self] in
-                    guard let self else { return }
-                    self.closePanel()
-                    AboutWindowController.shared.show(
-                        updateControl: AboutUpdateButton().environmentObject(self.updater)
-                    )
-                }
+            PanelContent().environmentObject(model)
+                .environment(\.showSettings) { [weak self] in self?.showSettings() }
         ))
         hostingView.onSizeChange = { [weak self] size in self?.resize(to: size) }
         panel = RemotePanel(content: hostingView)
@@ -71,6 +66,10 @@ final class StatusItemController: NSObject, NSApplicationDelegate {
         panel.onCancel = { [weak self] in self?.closePanel() }
         updater.willCheckForUpdates = { [weak self] in self?.closePanel() }
         updater.start()
+        mediaKeys.handler = { [weak self] key, isRepeat in
+            self?.handleMediaKey(key, isRepeat: isRepeat) ?? false
+        }
+        mediaKeys.observePreferences()
 
         if !model.hasSavedDevice || CommandLine.arguments.contains("--show-panel") {
             DispatchQueue.main.async { [weak self] in self?.showPanel() }
@@ -80,6 +79,32 @@ final class StatusItemController: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showPanel()
         return false
+    }
+
+    private func showSettings() {
+        closePanel()
+        SettingsWindowController.shared.show(
+            content: LiveSettingsView(model: model, updater: updater, mediaKeys: mediaKeys)
+        )
+    }
+
+    /// Media keys go to the TV only while it's connected; otherwise macOS keeps them.
+    private func handleMediaKey(_ key: MediaKey, isRepeat: Bool) -> Bool {
+        guard model.isConnected else { return false }
+        switch key {
+        case .playPause:
+            if !isRepeat { model.playPause() }
+        case .next:
+            if !isRepeat { model.skip(10) }
+        case .previous:
+            if !isRepeat { model.skip(-10) }
+        case .volumeUp, .volumeDown:
+            let up = key == .volumeUp
+            guard UserDefaults.standard.bool(forKey: MediaKeyPreferences.volumeKey),
+                  up ? model.volumeUpAvailable : model.volumeDownAvailable else { return false }
+            model.changeVolume(up: up)
+        }
+        return true
     }
 
     private func setIcon() {
@@ -148,11 +173,27 @@ final class StatusItemController: NSObject, NSApplicationDelegate {
     }
 }
 
-private struct AboutUpdateButton: View {
-    @EnvironmentObject private var updater: AppUpdater
+/// Connects the settings window to live app state.
+private struct LiveSettingsView: View {
+    @ObservedObject var model: RemoteModel
+    @ObservedObject var updater: AppUpdater
+    @ObservedObject var mediaKeys: MediaKeyMonitor
+    @AppStorage(MediaKeyPreferences.enabledKey) private var mediaKeysEnabled = false
+    @AppStorage(MediaKeyPreferences.volumeKey) private var mediaKeysIncludeVolume = false
 
     var body: some View {
-        InfoUpdateButton(isEnabled: updater.canCheckForUpdates, action: updater.checkForUpdates)
+        SettingsView(
+            launchAtLogin: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }),
+            mediaKeysEnabled: Binding(get: { mediaKeysEnabled }, set: { enabled in
+                mediaKeysEnabled = enabled
+                if enabled && !mediaKeys.isTrusted { mediaKeys.requestAccess() }
+            }),
+            mediaKeysIncludeVolume: $mediaKeysIncludeVolume,
+            mediaKeysNeedAccess: !mediaKeys.isTrusted,
+            openAccessibilitySettings: mediaKeys.openAccessibilitySettings,
+            updateControl: InfoUpdateButton(isEnabled: updater.canCheckForUpdates,
+                                            action: updater.checkForUpdates)
+        )
     }
 }
 
