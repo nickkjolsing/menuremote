@@ -126,10 +126,10 @@ enum TextEntryViewTests {
     }
 
     static func checkAppActions() async {
-        var updates = 0, quits = 0
+        var settings = 0, quits = 0
         // No model, helper, paired device, updater network request, or actual quit.
         let hosting = NSHostingView(rootView: AppActionsBar(
-            canCheckForUpdates: true, checkForUpdates: { updates += 1 }, quit: { quits += 1 }
+            openSettings: { settings += 1 }, quit: { quits += 1 }
         ).frame(width: 340, height: 50))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 50),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -149,18 +149,11 @@ enum TextEntryViewTests {
             await settle()
         }
 
-        await click(x: 90)
+        await click(x: 50)
         await click(x: 310)
-        precondition(updates == 1 && quits == 1, "App actions required a TV connection")
-        hosting.rootView = AppActionsBar(
-            canCheckForUpdates: false, checkForUpdates: { updates += 1 }, quit: { quits += 1 }
-        ).frame(width: 340, height: 50)
-        await settle()
-        await click(x: 90)
-        await click(x: 310)
-        precondition(updates == 1 && quits == 2, "Updater readiness disabled Quit or allowed an unavailable check")
+        precondition(settings == 1 && quits == 1, "App actions required a TV connection")
         window.close()
-        print("Native app actions passed: update and quit without a TV; quit while updater is unavailable")
+        print("Native app actions passed: settings and quit without a TV")
     }
 
     static func checkVolumeButtons() async {

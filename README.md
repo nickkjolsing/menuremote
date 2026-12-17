@@ -47,7 +47,7 @@ cd menuremote
 
 Click and hold **Select** to open a context menu where available, or **TV** to open Control Center. You can hold any of the four directions. The effect depends on the app you're using on Apple TV.
 
-The menu bar icon opens and closes the panel. You can also reopen MenuRemote from Finder. Use **⋯ → Switch Apple TV…** to choose another device or **⋯ → Launch at Login** to start MenuRemote when you log in.
+The menu bar icon opens and closes the panel. You can also reopen MenuRemote from Finder. Use **⋯ → Switch Apple TV…** to choose another device. Turn on **Open at Login** in **⋯ → Settings…** to start MenuRemote when you log in.
 
 ## Playback and volume
 
@@ -65,6 +65,10 @@ Keyboard controls work while the panel has focus and you're outside the text com
 | `[` / `]` | Skip back / forward 10 seconds |
 | Escape | Close panel |
 
+### Media keys
+
+Turn on **Media Keys** in **⋯ → Settings…** to control the connected Apple TV with your keyboard's play/pause and previous/next keys. Previous and next skip 10 seconds. Turn on **Include Volume Keys** to send volume up and down to the TV too. Mute stays with your Mac. MenuRemote only takes the keys while a TV is connected. Otherwise they control your Mac as usual. This option is off by default and needs permission under **System Settings → Privacy & Security → Accessibility**. Because the downloads are ad-hoc signed, you may need to remove MenuRemote from that list and allow it again after an update.
+
 ## Type on Apple TV
 
 When a compatible text field is active on Apple TV, MenuRemote shows a text composer. If the panel is closed and notifications are allowed, click the quiet **Apple TV Keyboard** notification to open it. Text entry uses Apple TV's Companion connection.
@@ -73,9 +77,9 @@ Type or paste on your Mac, then press **Return** or click the send arrow. MenuRe
 
 ## Updates
 
-Choose **⋯ → Check for Updates…** to look for a newer release and approve installation. Checks and installs are manual, and updates preserve your pairing credentials. During startup, discovery, pairing, and connection errors, **Check for Updates…** and **Quit** are at the bottom of the panel. You can check for updates without a TV connection.
+Open **⋯ → Settings…** and click **Check for Updates** to look for a newer release and approve installation. Checks and installs are manual, and updates preserve your pairing credentials. During startup, discovery, pairing, and connection errors, **Settings…** and **Quit** are at the bottom of the panel, so you can check for updates without a TV connection.
 
-Open **⋯ → About MenuRemote** for the installed version, release notes, update checks, and the option to copy the Bitcoin receiving address. See the [changelog](CHANGELOG.md) for release history.
+Settings also shows the installed version, a link to its release notes, and the Bitcoin receiving address, which you can click to copy. See the [changelog](CHANGELOG.md) for release history.
 
 ## Troubleshooting
 

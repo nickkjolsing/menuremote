@@ -12,7 +12,7 @@ swiftc -parse-as-library \
     -F "$SPARKLE_FRAMEWORKS" -framework Sparkle \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
     Sources/MenuRemote/AppUpdater.swift \
-    Sources/MenuRemote/AboutWindow.swift \
+    Sources/MenuRemote/SettingsWindow.swift \
     Sources/MenuRemote/Bridge.swift \
     Sources/MenuRemote/RemoteModel.swift \
     Sources/MenuRemote/ContentView.swift \
